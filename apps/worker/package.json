@@ -1,0 +1,21 @@
+{
+  "name": "@agentos/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
+    "start": "node --env-file-if-exists=../../.env dist/main.js",
+    "start:run": "tsx --env-file-if-exists=../../.env src/start-run.ts"
+  },
+  "dependencies": {
+    "@agentos/db": "workspace:*",
+    "@agentos/engine": "workspace:*",
+    "pino": "^9.6.0"
+  },
+  "devDependencies": {
+    "pino-pretty": "^13.0.0"
+  }
+}
