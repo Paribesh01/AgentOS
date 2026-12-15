@@ -21,3 +21,5 @@ export function createPrisma(connectionString = databaseUrl()): PrismaClient {
 }
 
 export { pg };
+export type Pool = pg.Pool;
+export type PoolClient = pg.PoolClient;

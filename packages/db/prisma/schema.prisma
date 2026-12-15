@@ -13,7 +13,7 @@ datasource db {
 }
 
 model Project {
-  id         String      @id @default(uuid()) @db.Uuid
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name       String
   apiKeyHash String      @unique @map("api_key_hash")
   createdAt  DateTime    @default(now()) @map("created_at")
@@ -26,7 +26,7 @@ model Project {
 /// An agent definition. Each update inserts a new version row, so old runs
 /// replay against the exact definition they started with.
 model Agent {
-  id             String   @id @default(uuid()) @db.Uuid
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   projectId      String   @map("project_id") @db.Uuid
   name           String
   version        Int
@@ -55,7 +55,7 @@ enum RunStatus {
 }
 
 model Run {
-  id              String     @id @default(uuid()) @db.Uuid
+  id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   projectId       String     @map("project_id") @db.Uuid
   agentId         String?    @map("agent_id") @db.Uuid
   agentVersion    Int?       @map("agent_version")
@@ -94,7 +94,7 @@ enum StepStatus {
 
 /// One unit of work: an LLM call, a tool call, a sleep or a deterministic value.
 model Step {
-  id             String     @id @default(uuid()) @db.Uuid
+  id             String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   runId          String     @map("run_id") @db.Uuid
   seq            Int
   name           String
@@ -139,7 +139,7 @@ enum ApprovalStatus {
 }
 
 model Approval {
-  id           String         @id @default(uuid()) @db.Uuid
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   runId        String         @map("run_id") @db.Uuid
   stepId       String?        @map("step_id") @db.Uuid
   stepSeq      Int            @map("step_seq")
@@ -161,7 +161,7 @@ model Approval {
 }
 
 model LlmCall {
-  id           String   @id @default(uuid()) @db.Uuid
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   stepId       String   @map("step_id") @db.Uuid
   provider     String
   model        String
@@ -176,7 +176,7 @@ model LlmCall {
 }
 
 model McpServer {
-  id           String    @id @default(uuid()) @db.Uuid
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   projectId    String    @map("project_id") @db.Uuid
   name         String
   transport    String
