@@ -9,6 +9,7 @@ import {
   withTimeout,
   type RetryPolicy,
 } from "./retry.js";
+import type { PoolClient } from "@agentos/db";
 import type { Store } from "./store.js";
 import type { Logger, RunRow, StepRow } from "./types.js";
 
@@ -126,6 +127,22 @@ export class StepContext {
         });
       }
     }
+  }
+
+  /**
+   * A step whose side effect is a database write we own, applied exactly once.
+   * The step's idempotency key guards the effect in processed_keys.
+   */
+  once<T>(name: string, fn: (db: PoolClient, info: StepInfo) => Promise<T>, opts: StepOptions = {}): Promise<T> {
+    return this.step(
+      name,
+      async (info) => {
+        const { result, duplicate } = await this.store.exactlyOnce(info.idempotencyKey, name, (db) => fn(db, info));
+        if (duplicate) this.log.info({ seq: info.seq, name }, "effect already applied; returning recorded result");
+        return result;
+      },
+      { type: "effect", ...opts },
+    );
   }
 
   /** Deterministic clock: the first execution records the time, replays return the same value. */

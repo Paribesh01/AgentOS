@@ -256,6 +256,39 @@ export class Store {
     }
   }
 
+  /**
+   * Exactly-once effect for work we own. The key is inserted into processed_keys
+   * in the same transaction as the effect itself, so:
+   *  - a retry after the effect committed sees the key and returns the stored result;
+   *  - a crash before commit rolls back both the key and the effect.
+   * For external APIs, pass the key to the provider instead (Stripe/Resend
+   * Idempotency-Key header): the engine is at-least-once, keys make effects exactly-once.
+   */
+  async exactlyOnce<T>(key: string, scope: string, fn: (c: Client) => Promise<T>): Promise<{ result: T; duplicate: boolean }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const ins = await client.query(
+        `INSERT INTO processed_keys (key, scope) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING RETURNING key`,
+        [key, scope],
+      );
+      if (ins.rowCount === 0) {
+        const { rows } = await client.query<{ result: T }>(`SELECT result FROM processed_keys WHERE key = $1`, [key]);
+        await client.query("COMMIT");
+        return { result: rows[0]!.result, duplicate: true };
+      }
+      const result = await fn(client);
+      await client.query(`UPDATE processed_keys SET result = $2::jsonb WHERE key = $1`, [key, j(result)]);
+      await client.query("COMMIT");
+      return { result, duplicate: false };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   async getRun(runId: string): Promise<RunRow | null> {
     const { rows } = await this.pool.query<RunRow>(`SELECT * FROM runs WHERE id = $1`, [runId]);
     return rows[0] ?? null;
