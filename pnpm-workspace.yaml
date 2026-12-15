@@ -1,0 +1,14 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+onlyBuiltDependencies:
+  - "@prisma/client"
+  - "@prisma/engines"
+  - prisma
+  - esbuild
+  - "@nestjs/core"
+  - msgpackr-extract
+  - sharp
+  - cpu-features
+  - ssh2
+  - protobufjs
