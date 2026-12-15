@@ -12,7 +12,14 @@ export function databaseUrl(): string {
 
 /** Raw pg pool: the engine uses raw SQL for its hot path (claim, fencing, transactions). */
 export function createPool(connectionString = databaseUrl(), max = 10): pg.Pool {
-  return new pg.Pool({ connectionString, max });
+  const pool = new pg.Pool({ connectionString, max });
+  // An idle client can be terminated by the server (restart, failover). Without a
+  // listener that is an uncaught 'error' event and kills the process; the pool
+  // already discards the broken client and opens a new one on the next query.
+  pool.on("error", (err) => {
+    console.warn(`[agentos/db] idle client error: ${err.message}`);
+  });
+  return pool;
 }
 
 /** Prisma client for the API and the dashboard queries. */
