@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { LeaseLostError, NonDeterminismError, SuspendSignal, serializeError } from "./errors.js";
+import {
+  DEFAULT_RETRY,
+  StepFailedError,
+  abortableSleep,
+  backoffMs,
+  isRetryable,
+  withTimeout,
+  type RetryPolicy,
+} from "./retry.js";
 import type { Store } from "./store.js";
 import type { Logger, RunRow, StepRow } from "./types.js";
 
@@ -8,6 +17,8 @@ export interface StepOptions {
   type?: string;
   /** Input recorded for tracing. Not used for replay matching. */
   input?: unknown;
+  /** Retry policy for this step (merged over the context default). */
+  retry?: Partial<RetryPolicy>;
 }
 
 export interface StepInfo {
@@ -28,6 +39,8 @@ export interface StepInfo {
  */
 export class StepContext {
   private seq = 0;
+  /** Default retry policy for steps in this run. */
+  retryPolicy: RetryPolicy = DEFAULT_RETRY;
 
   constructor(
     readonly run: RunRow,
@@ -71,29 +84,47 @@ export class StepContext {
     this.assertLease();
 
     const idempotencyKey = `${this.run.id}:${seq}`;
-    const { step } = await this.store.startStep(this.run.id, this.workerId, {
-      seq,
-      name,
-      type: opts.type ?? "step",
-      input: opts.input,
-      idempotencyKey,
-    });
+    const policy: RetryPolicy = { ...this.retryPolicy, ...opts.retry };
 
-    try {
-      const output = await fn({
-        runId: this.run.id,
+    // Retry loop. The attempt counter lives in the steps row, so it survives crashes:
+    // a worker that dies mid-step counts as a used attempt.
+    for (;;) {
+      const { step } = await this.store.startStep(this.run.id, this.workerId, {
         seq,
-        attempt: step.attempt,
+        name,
+        type: opts.type ?? "step",
+        input: opts.input,
         idempotencyKey,
-        signal: this.leaseSignal,
       });
-      await this.store.completeStep(this.run.id, this.workerId, seq, output);
-      this.history.set(seq, { ...step, status: "completed", output });
-      return output;
-    } catch (err) {
-      if (err instanceof LeaseLostError) throw err;
-      await this.store.failStepAttempt(this.run.id, this.workerId, seq, serializeError(err), true);
-      throw err;
+      const started = Date.now();
+      try {
+        const output = await withTimeout(
+          (signal) => fn({ runId: this.run.id, seq, attempt: step.attempt, idempotencyKey, signal }),
+          policy.timeoutMs,
+          this.leaseSignal,
+        );
+        await this.store.completeStep(this.run.id, this.workerId, seq, output);
+        this.history.set(seq, { ...step, status: "completed", output });
+        this.log.debug({ seq, name, attempt: step.attempt, ms: Date.now() - started }, "step completed");
+        return output;
+      } catch (err) {
+        if (err instanceof LeaseLostError || this.leaseSignal.aborted) throw new LeaseLostError(this.run.id);
+        if (err instanceof SuspendSignal) throw err;
+        const retryable = isRetryable(err);
+        const exhausted = step.attempt >= policy.maxAttempts;
+        const error = { ...serializeError(err), retryable, attempt: step.attempt };
+        if (!retryable || exhausted) {
+          await this.store.failStepAttempt(this.run.id, this.workerId, seq, error, true);
+          this.log.warn({ seq, name, attempt: step.attempt, retryable, err: error.message }, "step failed");
+          throw new StepFailedError(name, step.attempt, err);
+        }
+        const delay = backoffMs(step.attempt, policy);
+        await this.store.failStepAttempt(this.run.id, this.workerId, seq, error, false, delay);
+        this.log.info({ seq, name, attempt: step.attempt, delay, err: error.message }, "step attempt failed; retrying");
+        await abortableSleep(delay, this.leaseSignal).catch(() => {
+          throw new LeaseLostError(this.run.id);
+        });
+      }
     }
   }
 
