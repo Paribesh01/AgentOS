@@ -16,7 +16,7 @@ model Project {
   id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name       String
   apiKeyHash String      @unique @map("api_key_hash")
-  createdAt  DateTime    @default(now()) @map("created_at")
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   agents     Agent[]
   mcpServers McpServer[]
 
@@ -35,7 +35,7 @@ model Agent {
   tools          Json     @default("[]")
   approvalPolicy Json     @default("{}") @map("approval_policy")
   maxSteps       Int      @default(20) @map("max_steps")
-  createdAt      DateTime @default(now()) @map("created_at")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   project        Project  @relation(fields: [projectId], references: [id])
 
   @@unique([projectId, name, version])
@@ -67,13 +67,13 @@ model Run {
   error           Json?
   idempotencyKey  String?    @unique @map("idempotency_key")
   leaseOwner      String?    @map("lease_owner")
-  leaseExpiresAt  DateTime?  @map("lease_expires_at")
-  nextWakeAt      DateTime?  @map("next_wake_at")
+  leaseExpiresAt  DateTime?  @map("lease_expires_at") @db.Timestamptz(3)
+  nextWakeAt      DateTime?  @map("next_wake_at") @db.Timestamptz(3)
   cancelRequested Boolean    @default(false) @map("cancel_requested")
   attempt         Int        @default(0)
-  createdAt       DateTime   @default(now()) @map("created_at")
-  updatedAt       DateTime   @default(now()) @updatedAt @map("updated_at")
-  finishedAt      DateTime?  @map("finished_at")
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  finishedAt      DateTime?  @map("finished_at") @db.Timestamptz(3)
   steps           Step[]
   events          RunEvent[]
   approvals       Approval[]
@@ -105,8 +105,8 @@ model Step {
   input          Json?
   output         Json?
   error          Json?
-  startedAt      DateTime   @default(now()) @map("started_at")
-  finishedAt     DateTime?  @map("finished_at")
+  startedAt      DateTime   @default(now()) @map("started_at") @db.Timestamptz(3)
+  finishedAt     DateTime?  @map("finished_at") @db.Timestamptz(3)
   run            Run        @relation(fields: [runId], references: [id], onDelete: Cascade)
   llmCalls       LlmCall[]
   approvals      Approval[]
@@ -122,7 +122,7 @@ model RunEvent {
   seq       Int
   type      String
   payload   Json     @default("{}")
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   run       Run      @relation(fields: [runId], references: [id], onDelete: Cascade)
 
   @@unique([runId, seq])
@@ -149,9 +149,9 @@ model Approval {
   status       ApprovalStatus @default(pending)
   reason       String?
   decidedBy    String?        @map("decided_by")
-  decidedAt    DateTime?      @map("decided_at")
-  expiresAt    DateTime?      @map("expires_at")
-  createdAt    DateTime       @default(now()) @map("created_at")
+  decidedAt    DateTime?      @map("decided_at") @db.Timestamptz(3)
+  expiresAt    DateTime?      @map("expires_at") @db.Timestamptz(3)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   run          Run            @relation(fields: [runId], references: [id], onDelete: Cascade)
   step         Step?          @relation(fields: [stepId], references: [id])
 
@@ -169,7 +169,7 @@ model LlmCall {
   outputTokens Int      @map("output_tokens")
   costUsd      Decimal  @map("cost_usd") @db.Decimal(12, 6)
   latencyMs    Int      @map("latency_ms")
-  createdAt    DateTime @default(now()) @map("created_at")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   step         Step     @relation(fields: [stepId], references: [id], onDelete: Cascade)
 
   @@map("llm_calls")
@@ -183,8 +183,8 @@ model McpServer {
   urlOrCommand String    @map("url_or_command")
   auth         String?
   status       String    @default("unknown")
-  lastHealthAt DateTime? @map("last_health_at")
-  createdAt    DateTime  @default(now()) @map("created_at")
+  lastHealthAt DateTime? @map("last_health_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   project      Project   @relation(fields: [projectId], references: [id])
 
   @@unique([projectId, name])
@@ -197,7 +197,7 @@ model ProcessedKey {
   key       String   @id
   scope     String
   result    Json?
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@map("processed_keys")
 }
