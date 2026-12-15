@@ -23,5 +23,8 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@paribeshn/agentos": "workspace:*",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@testcontainers/postgresql": "^11.14.0"
   }
 }

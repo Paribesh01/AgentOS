@@ -101,6 +101,10 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+    devDependencies:
+      '@testcontainers/postgresql':
+        specifier: ^11.14.0
+        version: 11.14.0(bare-buffer@3.7.4)
 
   packages/sdk:
     dependencies:
