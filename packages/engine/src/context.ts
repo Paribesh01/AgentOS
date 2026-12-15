@@ -188,6 +188,6 @@ export class StepContext {
       type: "run_sleeping",
       payload: { seq, wakeAt },
     });
-    throw new SuspendSignal("sleeping");
+    throw new SuspendSignal("sleeping", wakeAt);
   }
 }

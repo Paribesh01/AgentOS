@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { StepContext } from "./context.js";
 import { LeaseLostError, SuspendSignal, serializeError } from "./errors.js";
 import type { Store } from "./store.js";
+import { noopDoorbell, type Doorbell } from "./doorbell.js";
 import { consoleLogger, type Logger, type RunRow, type Workflow } from "./types.js";
 
 export interface WorkerOptions {
@@ -18,6 +19,8 @@ export interface WorkerOptions {
   /** Max runs executed concurrently by this worker. Default 5. */
   concurrency?: number;
   logger?: Logger;
+  /** Used to schedule wake-ups for sleeping runs. The poll loop is the fallback. */
+  doorbell?: Doorbell;
 }
 
 export class Worker {
@@ -29,6 +32,7 @@ export class Worker {
   private readonly pollMs: number;
   private readonly concurrency: number;
   private readonly log: Logger;
+  private readonly doorbell: Doorbell;
 
   private running = false;
   private readonly active = new Map<string, Promise<void>>();
@@ -44,6 +48,7 @@ export class Worker {
     this.pollMs = opts.pollMs ?? 1_000;
     this.concurrency = opts.concurrency ?? 5;
     this.log = opts.logger ?? consoleLogger;
+    this.doorbell = opts.doorbell ?? noopDoorbell;
   }
 
   register(wf: Workflow): void {
@@ -142,7 +147,8 @@ export class Worker {
       log.info({}, "run completed");
     } catch (err) {
       if (err instanceof SuspendSignal) {
-        log.info({ reason: err.reason }, "run suspended");
+        log.info({ reason: err.reason, wakeAt: err.wakeAt }, "run suspended");
+        if (err.wakeAt) await this.doorbell.ring(run.id, err.wakeAt - Date.now()).catch(() => {});
       } else if (err instanceof LeaseLostError) {
         log.warn({}, "lease lost; another worker owns this run now");
       } else {

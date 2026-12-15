@@ -1,6 +1,9 @@
 /** Thrown inside a workflow to stop executing and park the run (sleep, approval wait). Not a failure. */
 export class SuspendSignal extends Error {
-  constructor(public readonly reason: "sleeping" | "waiting_approval") {
+  constructor(
+    public readonly reason: "sleeping" | "waiting_approval",
+    public readonly wakeAt?: number,
+  ) {
     super(`run suspended: ${reason}`);
     this.name = "SuspendSignal";
   }
