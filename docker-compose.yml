@@ -5,7 +5,7 @@ services:
       POSTGRES_USER: agentos
       POSTGRES_PASSWORD: agentos
       POSTGRES_DB: agentos
-    ports: ["5432:5432"]
+    ports: ["5544:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U agentos"]
@@ -13,7 +13,7 @@ services:
       retries: 20
   redis:
     image: redis:7-alpine
-    ports: ["6379:6379"]
+    ports: ["6380:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
