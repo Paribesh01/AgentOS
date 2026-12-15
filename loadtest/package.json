@@ -1,0 +1,11 @@
+{
+  "name": "@agentos/loadtest",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "report": "tsx --env-file-if-exists=../.env report.ts"
+  },
+  "dependencies": {
+    "@agentos/db": "workspace:*"
+  }
+}

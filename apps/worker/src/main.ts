@@ -6,6 +6,7 @@ import { toAgentSpec, type ToolDefinition } from "@paribeshn/agentos";
 import { codeAgents, codeTools } from "./agents/research.js";
 import { logger } from "./logger.js";
 import { approvalDemoWorkflow } from "./workflows/approval-demo.js";
+import { benchWorkflow } from "./workflows/bench.js";
 import { toyWorkflow } from "./workflows/toy.js";
 
 const pool = createPool(undefined, Number(process.env.DB_POOL_SIZE ?? 10));
@@ -30,7 +31,7 @@ if (process.env.AGENTOS_SEED_AGENTS !== "0") {
 
 const worker = new Worker({
   store,
-  workflows: [toyWorkflow, approvalDemoWorkflow, agentWorkflow],
+  workflows: [toyWorkflow, approvalDemoWorkflow, benchWorkflow, agentWorkflow],
   logger,
   doorbell,
   leaseMs: Number(process.env.LEASE_MS ?? 30_000),
