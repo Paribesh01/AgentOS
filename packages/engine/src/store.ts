@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "@agentos/db";
 import { CancelledError, LeaseLostError } from "./errors.js";
-import type { RunRow, StepRow } from "./types.js";
+import type { ApprovalRow, RunRow, StepRow } from "./types.js";
 
 type Client = PoolClient;
 
@@ -31,6 +31,7 @@ export class Store {
            WHERE ($3::uuid IS NULL OR id = $3::uuid)
              AND (
                    (status IN ('queued', 'sleeping') AND (next_wake_at IS NULL OR next_wake_at <= now()))
+                OR (status = 'waiting_approval' AND next_wake_at <= now())
                 OR (status = 'running' AND lease_expires_at < now())
              )
            ORDER BY created_at
@@ -200,6 +201,97 @@ export class Store {
       );
       await this.appendEvent(c, runId, event.type, event.payload);
     });
+  }
+
+  /**
+   * Park the run on a human decision, atomically: the step waits, the approvals
+   * row is created, the run releases its lease, and approval_requested is logged.
+   * next_wake_at = expiresAt lets a worker wake the run to expire the approval.
+   */
+  async requestApproval(
+    runId: string,
+    workerId: string,
+    seq: number,
+    a: { stepId: string; toolName: string; args: unknown; expiresAt: Date | null },
+  ): Promise<string> {
+    return this.fenced(runId, workerId, async (c) => {
+      await c.query(`UPDATE steps SET status = 'waiting' WHERE run_id = $1 AND seq = $2`, [runId, seq]);
+      const { rows } = await c.query<{ id: string }>(
+        `INSERT INTO approvals (run_id, step_id, step_seq, tool_name, args, expires_at)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+         ON CONFLICT (run_id, step_seq) DO UPDATE SET tool_name = EXCLUDED.tool_name
+         RETURNING id`,
+        [runId, a.stepId, seq, a.toolName, j(a.args), a.expiresAt],
+      );
+      await c.query(
+        `UPDATE runs SET status = 'waiting_approval', next_wake_at = $3, lease_owner = NULL, lease_expires_at = NULL,
+                updated_at = now() WHERE id = $1 AND lease_owner = $2`,
+        [runId, workerId, a.expiresAt],
+      );
+      await this.appendEvent(c, runId, "approval_requested", {
+        seq,
+        approvalId: rows[0]!.id,
+        toolName: a.toolName,
+        args: a.args,
+        expiresAt: a.expiresAt,
+      });
+      return rows[0]!.id;
+    });
+  }
+
+  async getApprovalBySeq(runId: string, seq: number): Promise<ApprovalRow | null> {
+    const { rows } = await this.pool.query<ApprovalRow>(`SELECT * FROM approvals WHERE run_id = $1 AND step_seq = $2`, [
+      runId,
+      seq,
+    ]);
+    return rows[0] ?? null;
+  }
+
+  /** Mark a pending approval expired (worker side, holding the lease). */
+  async expireApproval(runId: string, workerId: string, approvalId: string): Promise<void> {
+    await this.fenced(runId, workerId, async (c) => {
+      const { rowCount } = await c.query(
+        `UPDATE approvals SET status = 'expired', decided_at = now(), decided_by = 'system' WHERE id = $1 AND status = 'pending'`,
+        [approvalId],
+      );
+      if (rowCount) await this.appendEvent(c, runId, "approval_expired", { approvalId });
+    });
+  }
+
+  /**
+   * Record a human decision and put the run back in the queue. Returns null if
+   * the approval does not exist; { ok: false } if it was already decided.
+   */
+  async decideApproval(
+    approvalId: string,
+    d: { decision: "approve" | "reject"; args?: unknown; reason?: string; by: string },
+  ): Promise<{ ok: boolean; runId: string; status: string } | null> {
+    const { rows } = await this.pool.query<{ run_id: string }>(`SELECT run_id FROM approvals WHERE id = $1`, [approvalId]);
+    if (!rows[0]) return null;
+    const runId = rows[0].run_id;
+    return this.locked(runId, async (c, run) => {
+      const status = d.decision === "approve" ? "approved" : "rejected";
+      const upd = await c.query<{ status: string }>(
+        `UPDATE approvals SET status = $2, edited_args = $3::jsonb, reason = $4, decided_by = $5, decided_at = now()
+          WHERE id = $1 AND status = 'pending' AND (expires_at IS NULL OR expires_at > now())
+          RETURNING status`,
+        [approvalId, status, d.args === undefined ? null : j(d.args), d.reason ?? null, d.by],
+      );
+      if (upd.rowCount === 0) {
+        const cur = await c.query<{ status: string }>(`SELECT status FROM approvals WHERE id = $1`, [approvalId]);
+        return { ok: false, runId, status: cur.rows[0]!.status };
+      }
+      if (run.status === "waiting_approval") {
+        await c.query(`UPDATE runs SET status = 'queued', next_wake_at = NULL, updated_at = now() WHERE id = $1`, [runId]);
+      }
+      await this.appendEvent(c, runId, d.decision === "approve" ? "approval_granted" : "approval_rejected", {
+        approvalId,
+        by: d.by,
+        reason: d.reason ?? null,
+        editedArgs: d.args ?? null,
+      });
+      return { ok: true, runId, status };
+    }) as Promise<{ ok: boolean; runId: string; status: string }>;
   }
 
   async finishRun(

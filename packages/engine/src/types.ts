@@ -59,3 +59,27 @@ export const consoleLogger: Logger = {
   warn: (o, m) => console.warn(m ?? "", typeof o === "string" ? o : JSON.stringify(o)),
   error: (o, m) => console.error(m ?? "", typeof o === "string" ? o : JSON.stringify(o)),
 };
+
+export interface ApprovalRow {
+  id: string;
+  run_id: string;
+  step_id: string | null;
+  step_seq: number;
+  tool_name: string;
+  args: any;
+  edited_args: any;
+  status: "pending" | "approved" | "rejected" | "expired";
+  reason: string | null;
+  decided_by: string | null;
+  decided_at: Date | null;
+  expires_at: Date | null;
+  created_at: Date;
+}
+
+export interface ApprovalDecision {
+  status: "approved" | "rejected" | "expired";
+  /** Edited arguments, if the reviewer changed them. */
+  args?: unknown;
+  reason?: string | null;
+  decidedBy?: string | null;
+}

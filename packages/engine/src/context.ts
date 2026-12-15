@@ -11,7 +11,7 @@ import {
 } from "./retry.js";
 import type { PoolClient } from "@agentos/db";
 import type { Store } from "./store.js";
-import type { Logger, RunRow, StepRow } from "./types.js";
+import type { ApprovalDecision, Logger, RunRow, StepRow } from "./types.js";
 
 export interface StepOptions {
   /** Step type, shown in the timeline (llm, tool, sleep, value, ...). */
@@ -24,6 +24,8 @@ export interface StepOptions {
 
 export interface StepInfo {
   runId: string;
+  /** steps.id of this step (for linking rows such as llm_calls). */
+  stepId: string;
   seq: number;
   attempt: number;
   /** run_id + seq. Stable across retries and replays: pass it to side-effecting APIs. */
@@ -100,7 +102,7 @@ export class StepContext {
       const started = Date.now();
       try {
         const output = await withTimeout(
-          (signal) => fn({ runId: this.run.id, seq, attempt: step.attempt, idempotencyKey, signal }),
+          (signal) => fn({ runId: this.run.id, stepId: step.id, seq, attempt: step.attempt, idempotencyKey, signal }),
           policy.timeoutMs,
           this.leaseSignal,
         );
@@ -143,6 +145,68 @@ export class StepContext {
       },
       { type: "effect", ...opts },
     );
+  }
+
+  /**
+   * Durable human approval. The first time, this records an approvals row, parks
+   * the run as waiting_approval and releases the lease: no worker is held while
+   * a human takes hours or days. After a decision the run is re-queued, replays
+   * to this point and gets the decision back.
+   */
+  async waitForApproval(
+    name: string,
+    req: { toolName: string; args: unknown; timeoutMs?: number },
+  ): Promise<ApprovalDecision> {
+    const seq = this.nextSeq();
+    const rec = this.recorded(seq, name);
+    if (rec?.status === "completed") return rec.output as ApprovalDecision;
+    this.assertLease();
+
+    if (!rec || rec.status !== "waiting") {
+      const { step } = await this.store.startStep(this.run.id, this.workerId, {
+        seq,
+        name,
+        type: "approval",
+        input: { toolName: req.toolName, args: req.args },
+        idempotencyKey: `${this.run.id}:${seq}`,
+      });
+      const timeout = req.timeoutMs ?? 24 * 60 * 60 * 1000;
+      await this.store.requestApproval(this.run.id, this.workerId, seq, {
+        stepId: step.id,
+        toolName: req.toolName,
+        args: req.args,
+        expiresAt: new Date(Date.now() + timeout),
+      });
+      this.log.info({ seq, tool: req.toolName }, "waiting for approval; lease released");
+      throw new SuspendSignal("waiting_approval", Date.now() + timeout);
+    }
+
+    const approval = await this.store.getApprovalBySeq(this.run.id, seq);
+    if (!approval) throw new Error(`approval for step #${seq} is missing`);
+    let decision: ApprovalDecision;
+    if (approval.status === "pending") {
+      if (approval.expires_at && approval.expires_at.getTime() <= Date.now()) {
+        await this.store.expireApproval(this.run.id, this.workerId, approval.id);
+        decision = { status: "expired" };
+      } else {
+        // Woken without a decision (e.g. retried run): park again.
+        await this.store.suspendRun(this.run.id, this.workerId, "waiting_approval", approval.expires_at, {
+          type: "approval_still_pending",
+          payload: { seq, approvalId: approval.id },
+        });
+        throw new SuspendSignal("waiting_approval");
+      }
+    } else {
+      decision = {
+        status: approval.status,
+        ...(approval.edited_args !== null && approval.edited_args !== undefined ? { args: approval.edited_args } : {}),
+        reason: approval.reason,
+        decidedBy: approval.decided_by,
+      };
+    }
+    await this.store.completeStep(this.run.id, this.workerId, seq, decision);
+    this.history.set(seq, { ...rec, status: "completed", output: decision });
+    return decision;
   }
 
   /** Deterministic clock: the first execution records the time, replays return the same value. */
