@@ -32,7 +32,13 @@ export class AnthropicProvider implements LLMProvider {
   async complete(req: CompletionRequest): Promise<CompletionResult> {
     const started = Date.now();
     const useFallback = this.refusalFallback && FALLBACK_MODELS.has(req.model);
-    const response = await this.client.beta.messages.create(
+    const response = await this.create(req, useFallback);
+    return this.toResult(response, started);
+  }
+
+  private async create(req: CompletionRequest, useFallback: boolean) {
+    try {
+      return await this.client.beta.messages.create(
       {
         model: req.model,
         max_tokens: req.maxTokens ?? 16000,
@@ -47,8 +53,13 @@ export class AnthropicProvider implements LLMProvider {
         ...(useFallback ? { betas: [FALLBACK_BETA], fallbacks: "default" as const } : {}),
       },
       { signal: req.signal },
-    );
+      );
+    } catch (err) {
+      throw classifyAnthropicError(err);
+    }
+  }
 
+  private toResult(response: Anthropic.Beta.Messages.BetaMessage, started: number): CompletionResult {
     const usage = {
       inputTokens: response.usage.input_tokens,
       outputTokens: response.usage.output_tokens,
@@ -82,4 +93,23 @@ export class AnthropicProvider implements LLMProvider {
         : {}),
     };
   }
+}
+
+/**
+ * Mark SDK errors retryable or fatal for the engine, most specific first:
+ * 429 / 5xx / connection errors / timeouts retry; other HTTP 4xx (bad request,
+ * auth, permission, not found) and client-side errors such as missing
+ * credentials are fatal.
+ */
+export function classifyAnthropicError(err: unknown): unknown {
+  if (!(err instanceof Error)) return err;
+  let retryable: boolean;
+  if (err instanceof Anthropic.RateLimitError || err instanceof Anthropic.InternalServerError) retryable = true;
+  else if (err instanceof Anthropic.APIUserAbortError) retryable = true; // our timeout or lease abort
+  else if (err instanceof Anthropic.APIConnectionError) retryable = true; // includes connection timeouts
+  else if (err instanceof Anthropic.APIError && typeof err.status === "number")
+    retryable = err.status === 408 || err.status === 409 || err.status === 429 || err.status >= 500;
+  else if (err instanceof Anthropic.AnthropicError) retryable = false; // e.g. no credentials configured
+  else return err;
+  return Object.assign(err, { retryable });
 }
