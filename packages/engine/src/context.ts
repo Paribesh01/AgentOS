@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { LeaseLostError, NonDeterminismError, SuspendSignal, serializeError } from "./errors.js";
+import { CancelledError, LeaseLostError, NonDeterminismError, SuspendSignal, serializeError } from "./errors.js";
 import {
   DEFAULT_RETRY,
   StepFailedError,
@@ -110,7 +110,7 @@ export class StepContext {
         return output;
       } catch (err) {
         if (err instanceof LeaseLostError || this.leaseSignal.aborted) throw new LeaseLostError(this.run.id);
-        if (err instanceof SuspendSignal) throw err;
+        if (err instanceof SuspendSignal || err instanceof CancelledError) throw err;
         const retryable = isRetryable(err);
         const exhausted = step.attempt >= policy.maxAttempts;
         const error = { ...serializeError(err), retryable, attempt: step.attempt };

@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "@agentos/db";
-import { LeaseLostError } from "./errors.js";
+import { CancelledError, LeaseLostError } from "./errors.js";
 import type { RunRow, StepRow } from "./types.js";
 
 type Client = PoolClient;
@@ -128,6 +128,8 @@ export class Store {
     s: { seq: number; name: string; type: string; input: unknown; idempotencyKey: string },
   ): Promise<{ step: StepRow; cancelRequested: boolean }> {
     return this.fenced(runId, workerId, async (c, run) => {
+      // Cancellation takes effect at a step boundary: never start a new step on a cancelled run.
+      if (run.cancel_requested) throw new CancelledError(runId);
       const { rows } = await c.query<StepRow>(
         `INSERT INTO steps (run_id, seq, name, type, status, attempt, idempotency_key, input, started_at)
          VALUES ($1, $2, $3, $4, 'running', 1, $5, $6::jsonb, now())
@@ -287,6 +289,74 @@ export class Store {
     } finally {
       client.release();
     }
+  }
+
+  /** Run fn in a transaction holding the run row lock, without needing the lease (API side). */
+  async locked<T>(runId: string, fn: (c: Client, run: RunRow) => Promise<T>): Promise<T | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query<RunRow>(`SELECT * FROM runs WHERE id = $1 FOR UPDATE`, [runId]);
+      if (!rows[0]) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+      const result = await fn(client, rows[0]);
+      await client.query("COMMIT");
+      return result;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Cancel a run. Parked runs (queued, sleeping, waiting for approval) are
+   * cancelled at once. A running run is flagged and stops at its next step boundary.
+   */
+  async requestCancel(runId: string, by = "api"): Promise<{ status: string } | null> {
+    return this.locked(runId, async (c, run) => {
+      if (["completed", "failed", "cancelled"].includes(run.status)) return { status: run.status };
+      if (run.status === "running") {
+        await c.query(`UPDATE runs SET cancel_requested = true, updated_at = now() WHERE id = $1`, [runId]);
+        await this.appendEvent(c, runId, "cancel_requested", { by });
+        return { status: "cancelling" };
+      }
+      await c.query(
+        `UPDATE runs SET status = 'cancelled', cancel_requested = true, lease_owner = NULL, lease_expires_at = NULL,
+                next_wake_at = NULL, finished_at = now(), updated_at = now() WHERE id = $1`,
+        [runId],
+      );
+      await c.query(`UPDATE approvals SET status = 'expired', reason = 'run cancelled' WHERE run_id = $1 AND status = 'pending'`, [
+        runId,
+      ]);
+      await this.appendEvent(c, runId, "run_cancelled", { by });
+      return { status: "cancelled" };
+    });
+  }
+
+  /**
+   * Retry a failed run from its failed step. Completed steps stay and will replay
+   * from history; the failed step gets a fresh attempt budget.
+   */
+  async retryRun(runId: string, by = "api"): Promise<{ status: string } | null> {
+    return this.locked(runId, async (c, run) => {
+      if (run.status !== "failed") return { status: run.status };
+      const { rows } = await c.query<{ seq: number }>(
+        `UPDATE steps SET status = 'running', attempt = 0, error = NULL, finished_at = NULL
+          WHERE run_id = $1 AND status = 'failed' RETURNING seq`,
+        [runId],
+      );
+      await c.query(
+        `UPDATE runs SET status = 'queued', error = NULL, output = NULL, finished_at = NULL, cancel_requested = false,
+                next_wake_at = NULL, updated_at = now() WHERE id = $1`,
+        [runId],
+      );
+      await this.appendEvent(c, runId, "run_retried", { by, fromSeq: rows.map((r) => r.seq) });
+      return { status: "queued" };
+    });
   }
 
   async getRun(runId: string): Promise<RunRow | null> {

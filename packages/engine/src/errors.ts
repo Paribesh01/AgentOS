@@ -47,3 +47,11 @@ export function serializeError(err: unknown): SerializedError {
   }
   return { name: "Error", message: String(err) };
 }
+
+/** The run was cancelled; raised at the next step boundary. */
+export class CancelledError extends Error {
+  constructor(runId: string) {
+    super(`run ${runId} was cancelled`);
+    this.name = "CancelledError";
+  }
+}

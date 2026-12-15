@@ -1,7 +1,7 @@
 import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
 import { StepContext } from "./context.js";
-import { LeaseLostError, SuspendSignal, serializeError } from "./errors.js";
+import { CancelledError, LeaseLostError, SuspendSignal, serializeError } from "./errors.js";
 import type { Store } from "./store.js";
 import { noopDoorbell, type Doorbell } from "./doorbell.js";
 import { consoleLogger, type Logger, type RunRow, type Workflow } from "./types.js";
@@ -149,6 +149,11 @@ export class Worker {
       if (err instanceof SuspendSignal) {
         log.info({ reason: err.reason, wakeAt: err.wakeAt }, "run suspended");
         if (err.wakeAt) await this.doorbell.ring(run.id, err.wakeAt - Date.now()).catch(() => {});
+      } else if (err instanceof CancelledError || (err as { cause?: unknown })?.cause instanceof CancelledError) {
+        log.info({}, "run cancelled at step boundary");
+        await this.store
+          .finishRun(run.id, this.id, "cancelled", { error: serializeError(err) })
+          .catch((e) => log.error({ err: serializeError(e) }, "could not mark run cancelled"));
       } else if (err instanceof LeaseLostError) {
         log.warn({}, "lease lost; another worker owns this run now");
       } else {
