@@ -10,7 +10,7 @@ import { benchWorkflow } from "./workflows/bench.js";
 import { toyWorkflow } from "./workflows/toy.js";
 
 const pool = createPool(undefined, Number(process.env.DB_POOL_SIZE ?? 10));
-const store = new Store(pool);
+const store = new Store(pool, { notify: process.env.AGENTOS_NOTIFY_MODE === "inline" ? "inline" : "batched" });
 const useRedis = process.env.DISABLE_REDIS !== "1";
 const doorbell = useRedis ? new BullDoorbell() : undefined;
 const mcp = new McpManager(pool, logger);

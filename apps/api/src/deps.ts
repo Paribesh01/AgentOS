@@ -20,7 +20,7 @@ export const hashKey = (key: string) => createHash("sha256").update(key).digest(
 export async function createDeps(opts: { databaseUrl?: string; redis?: boolean } = {}): Promise<Deps> {
   const pool = createPool(opts.databaseUrl, Number(process.env.DB_POOL_SIZE ?? 10));
   const prisma = createPrisma(opts.databaseUrl);
-  const store = new Store(pool);
+  const store = new Store(pool, { notify: process.env.AGENTOS_NOTIFY_MODE === "inline" ? "inline" : "batched" });
   const doorbell = opts.redis === false || process.env.DISABLE_REDIS === "1" ? noopDoorbell : new BullDoorbell();
   const events = new EventsHub(opts.databaseUrl);
   await events.start();
@@ -36,6 +36,7 @@ export async function createDeps(opts: { databaseUrl?: string; redis?: boolean }
 }
 
 export async function closeDeps(d: Deps): Promise<void> {
+  await d.store.flushNotifications();
   await d.events.stop();
   await d.mcp.close();
   await d.doorbell.close();

@@ -73,6 +73,7 @@ export class Worker {
     this.wakeUp?.();
     await this.loopPromise;
     await Promise.allSettled(this.active.values());
+    await this.store.flushNotifications();
     this.log.info({ workerId: this.id }, "worker stopped");
   }
 

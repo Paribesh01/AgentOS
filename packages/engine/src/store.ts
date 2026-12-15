@@ -11,8 +11,56 @@ const j = (v: unknown) => JSON.stringify(v === undefined ? null : v);
  * belongs to a claimed run is fenced on lease_owner so a worker that lost its
  * lease cannot overwrite the new owner's work.
  */
+export interface StoreOptions {
+  /**
+   * How live-update notifications are sent.
+   * - "batched" (default): coalesced per run and sent in one pg_notify statement
+   *   every notifyIntervalMs, outside the step transactions.
+   * - "inline": pg_notify inside each transaction (simplest, but every commit
+   *   then takes Postgres's global notify-queue lock, serializing all commits).
+   */
+  notify?: "batched" | "inline";
+  notifyIntervalMs?: number;
+}
+
 export class Store {
-  constructor(public readonly pool: Pool) {}
+  private readonly notifyMode: "batched" | "inline";
+  private readonly pendingNotify = new Map<string, { runId: string; seq: number; type: string }>();
+  private notifyTimer: NodeJS.Timeout | null = null;
+  private readonly notifyIntervalMs: number;
+
+  constructor(
+    public readonly pool: Pool,
+    opts: StoreOptions = {},
+  ) {
+    this.notifyMode = opts.notify ?? "batched";
+    this.notifyIntervalMs = opts.notifyIntervalMs ?? 50;
+  }
+
+  /** Queue a live-update notification; sent after commit, coalesced per run. */
+  private queueNotify(e: { runId: string; seq: number; type: string }): void {
+    const prev = this.pendingNotify.get(e.runId);
+    if (!prev || e.seq > prev.seq) this.pendingNotify.set(e.runId, e);
+    if (!this.notifyTimer) {
+      this.notifyTimer = setTimeout(() => void this.flushNotifications(), this.notifyIntervalMs);
+      this.notifyTimer.unref();
+    }
+  }
+
+  /**
+   * Send queued notifications in one statement (one commit, one notify-lock
+   * acquisition for the whole batch). Notifications only say "run X has new
+   * events": readers always query run_events by seq, so coalescing is safe and
+   * a lost notification only delays an update until the reader's next poll.
+   */
+  async flushNotifications(): Promise<void> {
+    if (this.notifyTimer) clearTimeout(this.notifyTimer);
+    this.notifyTimer = null;
+    if (this.pendingNotify.size === 0) return;
+    const batch = [...this.pendingNotify.values()].map((e) => JSON.stringify(e));
+    this.pendingNotify.clear();
+    await this.pool.query(`SELECT pg_notify('run_events', x) FROM unnest($1::text[]) AS x`, [batch]).catch(() => {});
+  }
 
   /**
    * Claim one runnable run with a lease. FOR UPDATE SKIP LOCKED lets many
@@ -89,7 +137,11 @@ export class Store {
     );
     const seq = rows[0]!.seq;
     // Live updates: LISTEN/NOTIFY carries only ids (payload limit is 8KB).
-    await c.query(`SELECT pg_notify('run_events', $1)`, [JSON.stringify({ runId, seq, type })]);
+    if (this.notifyMode === "inline") {
+      await c.query(`SELECT pg_notify('run_events', $1)`, [JSON.stringify({ runId, seq, type })]);
+    } else {
+      this.queueNotify({ runId, seq, type });
+    }
     return seq;
   }
 

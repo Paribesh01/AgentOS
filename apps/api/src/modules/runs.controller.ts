@@ -135,9 +135,13 @@ export class RunsController {
     const unsubscribe = this.d.events.subscribe(id, flush);
     flush();
     const ping = setInterval(() => res.write(`: ping\n\n`), 15_000);
+    // Notifications are best-effort (batched after commit); re-read periodically
+    // so a notification lost to a crash only delays an update by a few seconds.
+    const poll = setInterval(flush, 5_000);
     req.on("close", () => {
       closed = true;
       clearInterval(ping);
+      clearInterval(poll);
       unsubscribe();
     });
   }
