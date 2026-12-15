@@ -1,0 +1,20 @@
+{
+  "name": "@paribeshn/agentos",
+  "version": "0.1.0",
+  "description": "TypeScript SDK for AgentOS: define durable AI agents and tools, start and stream runs.",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "keywords": ["ai", "agents", "durable-execution", "mcp", "claude"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "pnpm build"
+  },
+  "dependencies": {
+    "zod": "^4.1.0"
+  }
+}
