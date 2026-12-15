@@ -1,5 +1,5 @@
 import type { Pool } from "@agentos/db";
-import { FatalError, StepFailedError, defineWorkflow, type StepContext, type Workflow } from "@agentos/engine";
+import { FatalError, StepFailedError, annotate, defineWorkflow, type StepContext, type Workflow } from "@agentos/engine";
 import type { ToolDefinition } from "@paribeshn/agentos";
 import { getAgent, type AgentRow } from "./agents.js";
 import type { McpManager } from "./mcp.js";
@@ -134,6 +134,16 @@ export function createAgentWorkflow(deps: AgentRuntimeDeps): Workflow<AgentRunIn
             maxTokens: (policy as { maxTokens?: number }).maxTokens,
             effort: (policy as { effort?: "low" | "medium" | "high" | "xhigh" | "max" }).effort,
             signal,
+          });
+          // OpenTelemetry GenAI semantic conventions on the step span.
+          annotate({
+            "gen_ai.system": r.provider,
+            "gen_ai.request.model": agent.model,
+            "gen_ai.response.model": r.model,
+            "gen_ai.usage.input_tokens": r.usage.inputTokens,
+            "gen_ai.usage.output_tokens": r.usage.outputTokens,
+            "gen_ai.response.finish_reasons": [r.stopReason],
+            "agentos.llm.cost_usd": r.costUsd,
           });
           // One row per real API call: a retried step that was billed twice shows twice.
           await deps.pool.query(

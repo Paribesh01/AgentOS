@@ -1,3 +1,4 @@
+import { reportRunFailure, shutdownTelemetry } from "./telemetry.js";
 import { DEFAULT_PROJECT_ID, createPool } from "@agentos/db";
 import { BullDoorbell, Store, Worker, listenDoorbell } from "@agentos/engine";
 import { McpManager, builtinTools, createAgentWorkflow, providersFromEnv, upsertAgent } from "@agentos/runtime";
@@ -36,6 +37,7 @@ const worker = new Worker({
   // With Redis as the doorbell, polling is only the sweeper and can be slower.
   pollMs: Number(process.env.POLL_MS ?? (useRedis ? 3_000 : 1_000)),
   concurrency: Number(process.env.WORKER_CONCURRENCY ?? 5),
+  onRunFailed: reportRunFailure,
 });
 
 const bell = useRedis ? listenDoorbell(() => worker.wake(), undefined, logger) : null;
@@ -48,6 +50,7 @@ async function shutdown(signal: string) {
   await mcp.close();
   await doorbell?.close();
   await pool.end();
+  await shutdownTelemetry();
   process.exit(0);
 }
 process.on("SIGINT", () => void shutdown("SIGINT"));

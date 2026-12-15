@@ -4,9 +4,12 @@ import { StepContext } from "./context.js";
 import { CancelledError, LeaseLostError, SuspendSignal, serializeError } from "./errors.js";
 import type { Store } from "./store.js";
 import { noopDoorbell, type Doorbell } from "./doorbell.js";
+import { inSpan } from "./tracing.js";
 import { consoleLogger, type Logger, type RunRow, type Workflow } from "./types.js";
 
 export interface WorkerOptions {
+  /** Called when a run fails for good (e.g. report to Sentry). */
+  onRunFailed?: (run: RunRow, err: unknown) => void;
   store: Store;
   workflows: Workflow[];
   workerId?: string;
@@ -33,6 +36,7 @@ export class Worker {
   private readonly concurrency: number;
   private readonly log: Logger;
   private readonly doorbell: Doorbell;
+  private readonly onRunFailed?: (run: RunRow, err: unknown) => void;
 
   private running = false;
   private readonly active = new Map<string, Promise<void>>();
@@ -49,6 +53,7 @@ export class Worker {
     this.concurrency = opts.concurrency ?? 5;
     this.log = opts.logger ?? consoleLogger;
     this.doorbell = opts.doorbell ?? noopDoorbell;
+    this.onRunFailed = opts.onRunFailed;
   }
 
   register(wf: Workflow): void {
@@ -142,7 +147,17 @@ export class Worker {
       const history = await this.store.loadSteps(run.id);
       log.info({ replaySteps: [...history.values()].filter((s) => s.status === "completed").length }, "executing run");
       const ctx = new StepContext(run, this.store, this.id, history, lease.signal, log);
-      const output = await wf.run(ctx, run.input);
+      const output = await inSpan(
+        `run ${run.workflow}`,
+        {
+          "agentos.run_id": run.id,
+          "agentos.workflow": run.workflow,
+          "agentos.worker_id": this.id,
+          "agentos.claim": run.attempt,
+          "agentos.replayed_steps": [...history.values()].filter((s) => s.status === "completed").length,
+        },
+        () => wf.run(ctx, run.input),
+      );
       await this.store.finishRun(run.id, this.id, "completed", { output });
       log.info({}, "run completed");
     } catch (err) {
@@ -158,6 +173,7 @@ export class Worker {
         log.warn({}, "lease lost; another worker owns this run now");
       } else {
         log.error({ err: serializeError(err) }, "run failed");
+        this.onRunFailed?.(run, err);
         await this.store
           .finishRun(run.id, this.id, "failed", { error: serializeError(err) })
           .catch((e) => log.error({ err: serializeError(e) }, "could not mark run failed"));

@@ -11,6 +11,7 @@ import {
 } from "./retry.js";
 import type { PoolClient } from "@agentos/db";
 import type { Store } from "./store.js";
+import { inSpan } from "./tracing.js";
 import type { ApprovalDecision, Logger, RunRow, StepRow } from "./types.js";
 
 export interface StepOptions {
@@ -101,10 +102,21 @@ export class StepContext {
       });
       const started = Date.now();
       try {
-        const output = await withTimeout(
-          (signal) => fn({ runId: this.run.id, stepId: step.id, seq, attempt: step.attempt, idempotencyKey, signal }),
-          policy.timeoutMs,
-          this.leaseSignal,
+        const output = await inSpan(
+          `step ${name}`,
+          {
+            "agentos.run_id": this.run.id,
+            "agentos.step.seq": seq,
+            "agentos.step.name": name,
+            "agentos.step.type": opts.type ?? "step",
+            "agentos.step.attempt": step.attempt,
+          },
+          () =>
+            withTimeout(
+              (signal) => fn({ runId: this.run.id, stepId: step.id, seq, attempt: step.attempt, idempotencyKey, signal }),
+              policy.timeoutMs,
+              this.leaseSignal,
+            ),
         );
         await this.store.completeStep(this.run.id, this.workerId, seq, output);
         this.history.set(seq, { ...step, status: "completed", output });

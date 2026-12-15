@@ -14,9 +14,13 @@
   "dependencies": {
     "@agentos/db": "workspace:*",
     "@agentos/engine": "workspace:*",
-    "pino": "^9.6.0",
     "@agentos/runtime": "workspace:*",
-    "@paribeshn/agentos": "workspace:*"
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
+    "@opentelemetry/sdk-node": "^0.302.0",
+    "@paribeshn/agentos": "workspace:*",
+    "@sentry/node": "^11.27.0",
+    "pino": "^9.6.0"
   },
   "devDependencies": {
     "pino-pretty": "^13.0.0"

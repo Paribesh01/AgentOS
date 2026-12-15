@@ -18,6 +18,7 @@
     "@nestjs/core": "^12.7.0",
     "@nestjs/platform-express": "^12.7.0",
     "@paribeshn/agentos": "workspace:*",
+    "@sentry/node": "^11.27.0",
     "pino": "^9.14.0",
     "pino-http": "^11.0.0",
     "prom-client": "^15.1.3",

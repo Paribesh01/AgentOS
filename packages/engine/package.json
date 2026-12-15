@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@agentos/db": "workspace:*",
+    "@opentelemetry/api": "^1.10.0",
     "bullmq": "^5.81.6"
   },
   "devDependencies": {
