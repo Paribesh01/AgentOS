@@ -431,9 +431,9 @@ Next.js app at `http://localhost:3100`. Pages:
 
 | Page | Shows |
 | --- | --- |
-| `/` | Overview |
-| `/runs` | All runs with status filters |
-| `/runs/[id]` | **The timeline:** a live waterfall of every step (LLM call, tool call, approval wait, retries), with tokens, cost and latency |
+| `/` | Redirects to `/runs` |
+| `/runs` | A **Start run** form (pick an agent, type a prompt), then all runs with status filters, cost and paging |
+| `/runs/[id]` | **The timeline:** a live waterfall of every step (LLM call, tool call, approval wait, retries), with tokens, cost and latency, plus **Cancel** and **Retry** buttons |
 | `/approvals` | Pending approvals; approve, edit arguments, or reject with a reason |
 | `/agents` | Agents and their versions |
 | `/mcp` | Registered MCP servers and their tools |
