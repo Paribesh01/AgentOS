@@ -18,6 +18,48 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
       retries: 20
+  # Full stack: docker compose --profile app up -d --build
+  migrate:
+    profiles: ["app"]
+    build: { context: ., target: migrate }
+    environment: &app-env
+      DATABASE_URL: postgresql://agentos:agentos@postgres:5432/agentos
+      REDIS_URL: redis://redis:6379
+      AGENTOS_API_KEY: ${AGENTOS_API_KEY:-dev-key}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-change-me-32-bytes-minimum-secret!!}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+  api:
+    profiles: ["app"]
+    build: { context: ., target: api }
+    environment: *app-env
+    ports: ["4000:4000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+  worker:
+    profiles: ["app"]
+    build: { context: ., target: worker }
+    environment: *app-env
+    deploy: { replicas: 2 }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+  web:
+    profiles: ["app"]
+    build: { context: ., target: web }
+    environment:
+      AGENTOS_API_URL: http://api:4000
+      AGENTOS_API_KEY: ${AGENTOS_API_KEY:-dev-key}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+    ports: ["3100:3100"]
+    depends_on: [api]
+
   # Optional: docker compose --profile observability up -d jaeger
   # then set OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 and open http://localhost:16686
   jaeger:
