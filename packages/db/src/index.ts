@@ -30,3 +30,6 @@ export function createPrisma(connectionString = databaseUrl()): PrismaClient {
 export { pg };
 export type Pool = pg.Pool;
 export type PoolClient = pg.PoolClient;
+
+/** Project used by the CLI, seeds and single-tenant local setups. */
+export const DEFAULT_PROJECT_ID = "00000000-0000-0000-0000-000000000001";

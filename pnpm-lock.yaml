@@ -32,6 +32,12 @@ importers:
       '@agentos/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@agentos/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+      '@paribeshn/agentos':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       pino:
         specifier: ^9.6.0
         version: 9.14.0

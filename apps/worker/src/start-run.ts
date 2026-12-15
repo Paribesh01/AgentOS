@@ -1,8 +1,8 @@
 // Usage: pnpm --filter @agentos/worker start:run [workflow] [jsonInput]
-import { createPool } from "@agentos/db";
+import { DEFAULT_PROJECT_ID, createPool } from "@agentos/db";
 import { BullDoorbell, Store } from "@agentos/engine";
 
-export const DEFAULT_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
+
 
 const [workflow = "toy", rawInput = "{}"] = process.argv.slice(2);
 const pool = createPool();
