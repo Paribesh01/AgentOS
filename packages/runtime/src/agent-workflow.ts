@@ -6,6 +6,7 @@ import type { McpManager } from "./mcp.js";
 import {
   isText,
   isToolUse,
+  providerSetupHint,
   type CompletionResult,
   type LLMProvider,
   type Message,
@@ -116,7 +117,9 @@ export function createAgentWorkflow(deps: AgentRuntimeDeps): Workflow<AgentRunIn
     const policy = agent.approval_policy ?? {};
     const providerName = policy.provider ?? "anthropic";
     const provider = deps.providers.get(providerName);
-    if (!provider) throw new FatalError(`LLM provider "${providerName}" is not configured on this worker`);
+    if (!provider) {
+      throw new FatalError(`LLM provider "${providerName}" is not configured on this worker: ${providerSetupHint(providerName)}`);
+    }
 
     const messages: Message[] = [{ role: "user", content: input.prompt }];
     const usage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };

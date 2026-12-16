@@ -10,6 +10,8 @@ export interface ApprovalPolicy {
   timeoutMs?: number;
 }
 
+export type AgentProvider = "anthropic" | "openai" | "groq" | "gemini" | "openai-compatible";
+
 export interface AgentDefinition {
   name: string;
   model: string;
@@ -17,8 +19,17 @@ export interface AgentDefinition {
   tools: AgentTool[];
   approval?: ApprovalPolicy;
   maxSteps?: number;
-  /** Provider: "anthropic" (default) or "openai-compatible" (e.g. Groq). */
-  provider?: "anthropic" | "openai-compatible";
+  /**
+   * Which LLM provider runs this agent. The AgentOS workers must have its key set:
+   * - "anthropic" (default): ANTHROPIC_API_KEY
+   * - "openai": OPENAI_API_KEY
+   * - "groq": GROQ_API_KEY
+   * - "gemini": GEMINI_API_KEY
+   * - "openai-compatible": any other chat-completions endpoint (Ollama, vLLM, ...):
+   *   OPENAI_COMPAT_BASE_URL + OPENAI_COMPAT_API_KEY
+   * `model` must be a model id of that provider.
+   */
+  provider?: AgentProvider;
   /** Claude effort level: low | medium | high | xhigh | max. */
   effort?: "low" | "medium" | "high" | "xhigh" | "max";
   maxTokens?: number;

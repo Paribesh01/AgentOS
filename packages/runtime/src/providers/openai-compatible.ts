@@ -7,6 +7,8 @@ export interface OpenAICompatibleOptions {
   name?: string;
   /** USD per 1M tokens, if you want cost tracking for this provider. */
   price?: { input: number; output: number };
+  /** Output-token limit field: "max_tokens" (default) or "max_completion_tokens" (newer OpenAI models). */
+  maxTokensParam?: "max_tokens" | "max_completion_tokens";
 }
 
 type OAIMessage =
@@ -42,7 +44,7 @@ export function toOpenAIMessages(system: string, messages: Message[]): OAIMessag
   return out;
 }
 
-/** Any OpenAI-compatible chat-completions endpoint (Groq, Together, vLLM, Ollama, ...). */
+/** Any OpenAI-compatible chat-completions endpoint (OpenAI, Groq, Gemini, Together, vLLM, Ollama, ...). */
 export class OpenAICompatibleProvider implements LLMProvider {
   readonly name: string;
   constructor(private readonly opts: OpenAICompatibleOptions) {
@@ -57,7 +59,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       headers: { "content-type": "application/json", authorization: `Bearer ${this.opts.apiKey}` },
       body: JSON.stringify({
         model: req.model,
-        max_tokens: req.maxTokens ?? 4096,
+        [this.opts.maxTokensParam ?? "max_tokens"]: req.maxTokens ?? 4096,
         messages: toOpenAIMessages(req.system, req.messages),
         ...(req.tools.length
           ? {

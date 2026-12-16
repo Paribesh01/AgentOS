@@ -1,6 +1,6 @@
 {
   "name": "@paribeshn/agentos",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TypeScript SDK for AgentOS: define durable AI agents and tools, start and stream runs.",
   "license": "MIT",
   "type": "module",

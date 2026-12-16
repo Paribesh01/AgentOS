@@ -35,7 +35,7 @@ flowchart LR
   R --> W2[Worker]
   W1 <-->|"claim with lease\nFOR UPDATE SKIP LOCKED"| PG
   W2 <-->|"steps, events\n(fenced writes)"| PG
-  W1 --> LLM[Claude / OpenAI-compatible]
+  W1 --> LLM[Claude / OpenAI / Groq / Gemini]
   W1 --> T[Tools + MCP servers]
   PG -->|LISTEN/NOTIFY| API
 ```
@@ -209,8 +209,21 @@ export const researchAgent = defineAgent({
 ```
 
 Agents are versioned: every changed definition is a new row, and in-flight runs keep replaying
-against the version they started with. The default model is `claude-opus-5-5`. Set
-`provider: "openai-compatible"` to use Groq or any chat-completions endpoint.
+against the version they started with. The default model is `claude-opus-5-5`.
+
+**Other model providers.** Set `provider` and use that provider's model id. Each provider is enabled
+on the workers by its API key, and several can be active at once:
+
+| `provider` | Worker env var |
+| --- | --- |
+| `"anthropic"` (default) | `ANTHROPIC_API_KEY` |
+| `"openai"` | `OPENAI_API_KEY` |
+| `"groq"` | `GROQ_API_KEY` |
+| `"gemini"` | `GEMINI_API_KEY` |
+| `"openai-compatible"` (Ollama, vLLM, Together, ...) | `OPENAI_COMPAT_BASE_URL` + `OPENAI_COMPAT_API_KEY` |
+
+Claude prices are built in. For cost tracking on other models, set `AGENTOS_MODEL_PRICES` to a JSON
+object of USD per 1M tokens, e.g. `{"model-id":{"input":0.5,"output":1.5}}`.
 
 Built-in tools: `http_request`, `send_email` (Resend, or a dry-run through the exactly-once
 ledger), `postgres_query` (read-only transaction, statement timeout, 100-row cap), `web_search`
@@ -262,7 +275,7 @@ apps/api       NestJS API: REST, SSE, approvals, MCP registry, metrics
 apps/worker    worker process: engine + agent workflow + example agents and workflows
 apps/web       Next.js dashboard: runs, timeline, approvals, agents, MCP servers
 packages/engine   durable execution: steps, replay, leases, fencing, retries, approvals, sleep
-packages/runtime  agent loop, LLM providers (Claude, OpenAI-compatible), built-in tools, MCP client
+packages/runtime  agent loop, LLM providers (Claude, OpenAI, Groq, Gemini, any OpenAI-compatible), built-in tools, MCP client
 packages/sdk      @paribeshn/agentos: defineAgent, defineTool, mcp(), API client
 packages/db       Prisma schema and migrations, pg pool
 loadtest/         k6 + chaos script + Postgres report

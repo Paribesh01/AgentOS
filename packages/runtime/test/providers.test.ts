@@ -1,11 +1,78 @@
-import { describe, expect, it } from "vitest";
-import { costUsd, toOpenAIMessages } from "../src/index.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { OpenAICompatibleProvider, costUsd, providerSetupHint, providersFromEnv, toOpenAIMessages } from "../src/index.js";
 
 describe("pricing", () => {
+  afterEach(() => {
+    delete process.env.AGENTOS_MODEL_PRICES;
+  });
+
   it("prices Claude models per 1M tokens", () => {
     expect(costUsd("claude-opus-5-5", { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(24);
     expect(costUsd("claude-sonnet-5-5", { inputTokens: 1000, outputTokens: 500 })).toBe(0.007);
     expect(costUsd("unknown-model", { inputTokens: 1000, outputTokens: 1000 })).toBe(0);
+  });
+
+  it("adds and overrides prices from AGENTOS_MODEL_PRICES", () => {
+    process.env.AGENTOS_MODEL_PRICES = JSON.stringify({ "my-model": { input: 1, output: 2 }, "claude-opus-5-5": { input: 1, output: 1 } });
+    expect(costUsd("my-model", { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(3);
+    expect(costUsd("claude-opus-5-5", { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(2);
+    process.env.AGENTOS_MODEL_PRICES = "not json";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(costUsd("my-model", { inputTokens: 1000, outputTokens: 1000 })).toBe(0);
+  });
+});
+
+describe("providersFromEnv", () => {
+  it("enables named providers by their API key", () => {
+    expect([...providersFromEnv({}).keys()]).toEqual(["anthropic"]);
+    const all = providersFromEnv({
+      OPENAI_API_KEY: "o",
+      GROQ_API_KEY: "g",
+      GEMINI_API_KEY: "m",
+      OPENAI_COMPAT_BASE_URL: "http://localhost:11434/v1",
+      OPENAI_COMPAT_API_KEY: "x",
+    });
+    expect([...all.keys()]).toEqual(["anthropic", "openai", "groq", "gemini", "openai-compatible"]);
+    expect(all.get("groq")!.name).toBe("groq");
+  });
+
+  it("explains how to enable a missing provider", () => {
+    expect(providerSetupHint("groq")).toBe("set GROQ_API_KEY");
+    expect(providerSetupHint("nope")).toContain("use one of");
+  });
+});
+
+describe("OpenAICompatibleProvider", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function sentBody(provider: OpenAICompatibleProvider): Promise<Record<string, unknown>> {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          model: "m",
+          choices: [{ finish_reason: "stop", message: { content: "hi" } }],
+          usage: { prompt_tokens: 3, completion_tokens: 1 },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await provider.complete({ model: "m", system: "s", messages: [{ role: "user", content: "hi" }], tools: [], maxTokens: 100 });
+    expect(res).toMatchObject({ content: [{ type: "text", text: "hi" }], stopReason: "end_turn", usage: { inputTokens: 3, outputTokens: 1 } });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://example.test/v1/chat/completions");
+    return JSON.parse(init.body as string) as Record<string, unknown>;
+  }
+
+  it("sends max_tokens by default and max_completion_tokens for OpenAI", async () => {
+    const plain = await sentBody(new OpenAICompatibleProvider({ baseUrl: "https://example.test/v1/", apiKey: "k" }));
+    expect(plain).toMatchObject({ max_tokens: 100 });
+    expect(plain).not.toHaveProperty("max_completion_tokens");
+
+    const openai = await sentBody(
+      new OpenAICompatibleProvider({ baseUrl: "https://example.test/v1", apiKey: "k", maxTokensParam: "max_completion_tokens" }),
+    );
+    expect(openai).toMatchObject({ max_completion_tokens: 100 });
+    expect(openai).not.toHaveProperty("max_tokens");
   });
 });
 

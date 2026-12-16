@@ -42,6 +42,23 @@ const done = await client.runs.get(run.id);
 console.log(done.status, done.output);
 ```
 
+## Model providers
+
+Claude is the default. To use another provider, set `provider` and that provider's model id. The
+AgentOS workers must have the provider's key:
+
+| `provider` | Worker env var |
+| --- | --- |
+| `"anthropic"` (default) | `ANTHROPIC_API_KEY` |
+| `"openai"` | `OPENAI_API_KEY` |
+| `"groq"` | `GROQ_API_KEY` |
+| `"gemini"` | `GEMINI_API_KEY` |
+| `"openai-compatible"` (Ollama, vLLM, Together, ...) | `OPENAI_COMPAT_BASE_URL` + `OPENAI_COMPAT_API_KEY` |
+
+```ts
+defineAgent({ name: "fast-researcher", provider: "groq", model: "<a Groq model id>", tools: [builtin("web_search")] });
+```
+
 ## Tools
 
 - **Built-in** (run on the AgentOS workers): `web_search`, `http_request`, `send_email`, `postgres_query`.

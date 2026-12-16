@@ -42,7 +42,7 @@ action like sending an email. Sensitive actions can pause the agent until a pers
 dashboard shows a live timeline of everything the agent did, with tokens, cost and timing.
 
 **Tech stack:** TypeScript monorepo (pnpm + Turborepo), Postgres 16 (Prisma), Redis 7 (BullMQ),
-NestJS API, Next.js dashboard, Claude or any OpenAI-compatible model, MCP, OpenTelemetry, Docker,
+NestJS API, Next.js dashboard, Claude, OpenAI, Groq, Gemini or any OpenAI-compatible model, MCP, OpenTelemetry, Docker,
 Testcontainers, k6.
 
 ---
@@ -105,7 +105,7 @@ flowchart LR
   R --> W2[Worker]
   W1 <-->|"claim with lease\nFOR UPDATE SKIP LOCKED"| PG
   W2 <-->|"steps, events\n(fenced writes)"| PG
-  W1 --> LLM[Claude / OpenAI-compatible]
+  W1 --> LLM[Claude / OpenAI / Groq / Gemini]
   W1 --> T[Tools + MCP servers]
   PG -->|LISTEN/NOTIFY| API
 ```
@@ -117,7 +117,7 @@ flowchart LR
 | **Dashboard** (`apps/web`) | Next.js app on port 3100 | The window. Runs list, live timelines, approvals inbox, agents, MCP servers. |
 | **Postgres** | The database | **The single source of truth.** Every run, step, event and approval lives here. If it's not in Postgres, it didn't happen. |
 | **Redis (BullMQ)** | A fast message queue | Only a **doorbell**: "run X might be ready, come look." If Redis loses a message, nothing breaks; workers also poll Postgres on a timer (the **sweeper**). Redis makes things fast; Postgres makes them correct. |
-| **LLM providers** | Claude, or Groq / any OpenAI-compatible API | The model the agent thinks with. |
+| **LLM providers** | Claude, OpenAI, Groq, Gemini, or any OpenAI-compatible API | The model the agent thinks with. |
 | **Tools + MCP servers** | Built-in tools, your TypeScript tools, external MCP servers | What the agent can *do*. |
 | **Jaeger** (optional) | Tracing UI | Shows OpenTelemetry traces of runs. |
 
@@ -329,7 +329,7 @@ agentos/
 │   │   └── src/
 │   │       ├── agent-workflow.ts   LLM ↔ tool loop as durable steps, approval checks
 │   │       ├── agents.ts           saving/versioning agent definitions
-│   │       ├── providers/          anthropic, openai-compatible, pricing (cost)
+│   │       ├── providers/          anthropic, openai-compatible (OpenAI, Groq, Gemini, ...), pricing
 │   │       ├── tools/builtin.ts    http_request, send_email, postgres_query, web_search
 │   │       ├── mcp.ts              MCP client (stdio + HTTP)
 │   │       └── secrets.ts          encryption for stored credentials
@@ -371,8 +371,10 @@ export const researchAgent = defineAgent({
 });
 ```
 
-- **model:** defaults to `claude-opus-5-5`. Set `provider: "openai-compatible"` to use Groq or any
-  chat-completions endpoint.
+- **model:** defaults to `claude-opus-5-5`.
+- **provider:** `"anthropic"` (default), `"openai"`, `"groq"`, `"gemini"`, or `"openai-compatible"` for any
+  other chat-completions endpoint. The workers need that provider's key (see section 15), and `model`
+  must be that provider's model id. Several providers can be active at once.
 - **tools:** built-ins, your own `defineTool` tools, or tools from a registered MCP server.
 - **approval.require:** tool names that must be approved by a person before running.
 - **maxSteps:** a safety cap on the loop.
@@ -471,7 +473,7 @@ Testcontainers), in CI too:
 | `engine/test/approval.test.ts` | Approvals across a restart of every worker, edits, rejections, expiry |
 | `engine/test/doorbell.test.ts` | Redis wake-ups and the polling fallback |
 | `runtime/test/agent.test.ts` | Agent loop with a scripted model, including replay after a crash without re-calling the model |
-| `runtime/test/providers.test.ts` | Claude and OpenAI-compatible providers |
+| `runtime/test/providers.test.ts` | Pricing (including `AGENTOS_MODEL_PRICES`), which providers each env var enables, OpenAI's token field, message translation |
 | `runtime/test/mcp.test.ts` | MCP client |
 | `api/test/api.test.ts` | API end to end, including SSE |
 
@@ -551,7 +553,9 @@ Don't run both options at once: they use the same ports.
 | `DATABASE_URL` | Postgres connection (`postgresql://agentos:agentos@localhost:5544/agentos` locally) |
 | `REDIS_URL` | Redis connection (`redis://localhost:6380` locally) |
 | `ANTHROPIC_API_KEY` | Claude. **Without it, agent runs fail immediately with a missing-credentials error.** |
-| `OPENAI_COMPAT_BASE_URL`, `OPENAI_COMPAT_API_KEY` | Optional OpenAI-compatible provider (e.g. Groq) |
+| `OPENAI_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY` | Enable the `openai`, `groq`, `gemini` providers (optional `OPENAI_BASE_URL`, `GROQ_BASE_URL`, `GEMINI_BASE_URL` override the endpoint) |
+| `OPENAI_COMPAT_BASE_URL`, `OPENAI_COMPAT_API_KEY` | Any other OpenAI-compatible endpoint (Ollama, vLLM, Together, ...) |
+| `AGENTOS_MODEL_PRICES` | Prices for non-Claude models, JSON of USD per 1M tokens: `{"model-id":{"input":0.5,"output":1.5}}` |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Real email for `send_email` (dry-run without it) |
 | `TAVILY_API_KEY` | Better web search (Wikipedia without it) |
 | `API_PORT` | API port (4000) |

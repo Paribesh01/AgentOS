@@ -349,18 +349,25 @@ unchanged. Defines `LLMProvider.complete(request) → CompletionResult`.
 
 - `toOpenAIMessages()`: translates the Anthropic-shaped history into chat-completions format
   (`tool_use` → `tool_calls`, `tool_result` → `role: "tool"` messages).
-- `OpenAICompatibleProvider`: plain `fetch` to `<baseUrl>/chat/completions`; works with Groq, Together,
-  vLLM, Ollama, etc. Non-2xx responses carry `status`, so the engine's classifier decides retries.
+- `OpenAICompatibleProvider`: plain `fetch` to `<baseUrl>/chat/completions`; used for OpenAI, Groq,
+  Gemini, Together, vLLM, Ollama, etc. Non-2xx responses carry `status`, so the engine's classifier
+  decides retries. `maxTokensParam` picks the output-limit field: `max_tokens` (default) or
+  `max_completion_tokens` (newer OpenAI models reject `max_tokens`).
 
 ### `src/providers/pricing.ts`
 
-A table of USD per million tokens per Claude model. `costUsd()` adds cache writes at 1.25× and cache
-reads at 0.1× the input price. Unknown models cost 0.
+A table of USD per million tokens per Claude model, plus any prices in `AGENTOS_MODEL_PRICES` (JSON,
+which also overrides built-in ones). `costUsd()` adds cache writes at 1.25× and cache reads at 0.1× the
+input price. Unknown models cost 0.
 
 ### `src/providers/index.ts`
 
-`providersFromEnv()`: always registers `anthropic`; registers `openai-compatible` only if
-`OPENAI_COMPAT_BASE_URL` and `OPENAI_COMPAT_API_KEY` are set.
+- `NAMED_PROVIDERS`: the built-in OpenAI-format providers `openai`, `groq`, `gemini`, each with a default
+  base URL, the env var holding its key, and an env var to override the URL.
+- `providersFromEnv()`: always registers `anthropic`; registers each named provider whose key is set;
+  registers `openai-compatible` if `OPENAI_COMPAT_BASE_URL` and `OPENAI_COMPAT_API_KEY` are set.
+- `providerSetupHint(name)`: the env var to set, used in the error when an agent asks for a provider the
+  worker doesn't have.
 
 ### `src/tools/builtin.ts`
 
