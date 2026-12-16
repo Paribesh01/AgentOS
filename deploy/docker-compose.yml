@@ -1,0 +1,84 @@
+# Run AgentOS from the published images. No source code needed.
+#
+#   1. cp .env.example .env     and set every value marked "required"
+#   2. docker compose up -d
+#   3. Dashboard: http://localhost:3100   API: http://localhost:4000
+#
+# Then, from your app:  npm install @paribeshn/agentos
+#   new AgentOS({ baseUrl: "http://localhost:4000", apiKey: process.env.AGENTOS_API_KEY })
+
+x-env: &app-env
+  DATABASE_URL: postgresql://agentos:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/agentos
+  REDIS_URL: redis://redis:6379
+  AGENTOS_API_KEY: ${AGENTOS_API_KEY:?set AGENTOS_API_KEY in .env}
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env (32+ random characters)}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  OPENAI_COMPAT_BASE_URL: ${OPENAI_COMPAT_BASE_URL:-}
+  OPENAI_COMPAT_API_KEY: ${OPENAI_COMPAT_API_KEY:-}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  EMAIL_FROM: ${EMAIL_FROM:-agentos@example.com}
+  TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  # Don't create the repo's demo agents (research-assistant, github-triager) in your install.
+  AGENTOS_SEED_AGENTS: "0"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: agentos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: agentos
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentos"]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    image: ghcr.io/paribesh01/agentos-migrate:${AGENTOS_VERSION:-latest}
+    environment: *app-env
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    image: ghcr.io/paribesh01/agentos-api:${AGENTOS_VERSION:-latest}
+    restart: unless-stopped
+    environment: *app-env
+    ports: ["${API_PORT:-4000}:4000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    image: ghcr.io/paribesh01/agentos-worker:${AGENTOS_VERSION:-latest}
+    restart: unless-stopped
+    environment: *app-env
+    deploy: { replicas: 2 }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  web:
+    image: ghcr.io/paribesh01/agentos-web:${AGENTOS_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      AGENTOS_API_URL: http://api:4000
+      AGENTOS_API_KEY: ${AGENTOS_API_KEY:?set AGENTOS_API_KEY in .env}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+    ports: ["${WEB_PORT:-3100}:3100"]
+    depends_on: [api]
+
+volumes:
+  pgdata:

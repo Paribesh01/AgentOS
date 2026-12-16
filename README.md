@@ -119,7 +119,38 @@ over Server-Sent Events fed by `LISTEN/NOTIFY`. The engine also emits an OpenTel
 and per step attempt (with GenAI attributes on LLM steps). Point `OTEL_EXPORTER_OTLP_ENDPOINT` at
 Jaeger or Grafana Tempo to see them.
 
-## Quick start
+## Run it with Docker
+
+AgentOS is self-hosted: you run the server, your apps talk to it with the SDK. No source code needed.
+
+```bash
+mkdir agentos && cd agentos
+curl -fsSLO https://raw.githubusercontent.com/Paribesh01/AgentOS/main/deploy/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/Paribesh01/AgentOS/main/deploy/.env.example -o .env
+# edit .env: set POSTGRES_PASSWORD, AGENTOS_API_KEY, ENCRYPTION_KEY, and ANTHROPIC_API_KEY
+docker compose up -d
+```
+
+Dashboard on http://localhost:3100, API on http://localhost:4000. Then, in your app:
+
+```bash
+npm install @paribeshn/agentos
+```
+
+```ts
+import { AgentOS, builtin, defineAgent } from "@paribeshn/agentos";
+
+const client = new AgentOS({ baseUrl: "http://localhost:4000", apiKey: process.env.AGENTOS_API_KEY });
+const agent = await client.agents.upsert(
+  defineAgent({ name: "researcher", model: "claude-sonnet-5-5", tools: [builtin("web_search")] }),
+);
+const run = await client.runs.start(agent.id, { prompt: "What is durable execution?" });
+for await (const ev of client.runs.stream(run.id)) console.log(ev.type);
+```
+
+Images: `ghcr.io/paribesh01/agentos-{api,worker,web,migrate}`, tagged by version and `latest`.
+
+## Develop locally
 
 Requirements: Node 20+, pnpm 10, Docker.
 

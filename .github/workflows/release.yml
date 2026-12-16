@@ -1,0 +1,47 @@
+name: Release images
+
+# Push a version tag to publish the Docker images to GitHub Container Registry:
+#   git tag v0.1.0 && git push origin v0.1.0
+# Images: ghcr.io/<owner>/agentos-{api,worker,web,migrate}:<version> and :latest
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image names
+        run: |
+          echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=edge" >> "$GITHUB_ENV"
+          fi
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # One job builds all four targets, so the shared build stage is compiled once
+      # per platform and reused from the builder's cache.
+      - name: Build and push
+        run: |
+          for target in migrate api worker web; do
+            tags="-t $REGISTRY/agentos-$target:$VERSION"
+            if [[ "$VERSION" != "edge" ]]; then tags="$tags -t $REGISTRY/agentos-$target:latest"; fi
+            docker buildx build --platform linux/amd64,linux/arm64 --target "$target" $tags --push .
+          done

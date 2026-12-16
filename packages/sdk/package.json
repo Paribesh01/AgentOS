@@ -9,6 +9,15 @@
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "files": ["dist"],
   "keywords": ["ai", "agents", "durable-execution", "mcp", "claude"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Paribesh01/AgentOS.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/Paribesh01/AgentOS#readme",
+  "bugs": { "url": "https://github.com/Paribesh01/AgentOS/issues" },
+  "engines": { "node": ">=20" },
+  "publishConfig": { "access": "public" },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
