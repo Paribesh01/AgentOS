@@ -24,8 +24,10 @@ describe("pricing", () => {
 
 describe("providersFromEnv", () => {
   it("enables named providers by their API key", () => {
-    expect([...providersFromEnv({}).keys()]).toEqual(["anthropic"]);
+    expect([...providersFromEnv({}).keys()]).toEqual([]);
+    expect([...providersFromEnv({ ANTHROPIC_API_KEY: "a" }).keys()]).toEqual(["anthropic"]);
     const all = providersFromEnv({
+      ANTHROPIC_API_KEY: "a",
       OPENAI_API_KEY: "o",
       GROQ_API_KEY: "g",
       GEMINI_API_KEY: "m",

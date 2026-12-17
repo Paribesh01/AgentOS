@@ -12,7 +12,11 @@ const listSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
-const startWorkflowSchema = z.object({ workflow: z.string().min(1), input: z.unknown().default({}) });
+const startWorkflowSchema = z.object({
+  workflow: z.string().min(1),
+  input: z.unknown().default({}),
+  queue: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).default("default"),
+});
 
 const TERMINAL = new Set(["run_completed", "run_failed", "run_cancelled"]);
 
@@ -23,14 +27,15 @@ export class RunsController {
   /** Start a code-defined workflow run (e.g. the toy workflow, load tests). */
   @Post("runs")
   async start(@Req() req: AuthedRequest, @Body() body: unknown, @Headers("idempotency-key") idemKey?: string) {
-    const { workflow, input } = parse(startWorkflowSchema, body);
+    const { workflow, input, queue } = parse(startWorkflowSchema, body);
     const run = await this.d.store.createRun({
       projectId: req.projectId,
       workflow,
       input,
+      queue,
       idempotencyKey: idemKey ? `${req.projectId}:${idemKey}` : null,
     });
-    await this.d.doorbell.ring(run.id).catch(() => {});
+    await this.d.doorbell.ring(run.id, 0, run.queue).catch(() => {});
     return run;
   }
 
@@ -55,7 +60,7 @@ export class RunsController {
     }
     params.push(q.limit + 1);
     const { rows } = await this.d.pool.query(
-      `SELECT r.id, r.workflow, r.status, r.agent_id, r.agent_version, a.name AS agent_name, r.input, r.error,
+      `SELECT r.id, r.workflow, r.queue, r.status, r.agent_id, r.agent_version, a.name AS agent_name, r.input, r.error,
               r.created_at, r.updated_at, r.finished_at,
               (SELECT COALESCE(SUM(l.cost_usd), 0) FROM llm_calls l JOIN steps s ON s.id = l.step_id WHERE s.run_id = r.id) AS cost_usd
          FROM runs r LEFT JOIN agents a ON a.id = r.agent_id
@@ -180,7 +185,7 @@ export class RunsController {
   async retry(@Req() req: AuthedRequest, @Param("id") id: string) {
     await this.find(req, id);
     const r = await this.d.store.retryRun(id, req.actor);
-    if (r?.status === "queued") await this.d.doorbell.ring(id).catch(() => {});
+    if (r?.status === "queued") await this.d.doorbell.ring(id, 0, r.queue).catch(() => {});
     return r;
   }
 

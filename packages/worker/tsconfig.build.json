@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "baseUrl": ".",
+    "paths": {
+      "@agentos/engine": ["../engine/src/index.ts"],
+      "@agentos/runtime": ["../runtime/src/index.ts"],
+      "@agentos/db/pool": ["../db/src/pool.ts"]
+    }
+  },
+  "include": ["src"]
+}

@@ -1,4 +1,4 @@
-import type { Pool } from "@agentos/db";
+import type { Pool } from "@agentos/db/pool";
 import type { AgentSpec } from "@paribeshn/agentos";
 
 export interface AgentRow {
@@ -11,6 +11,7 @@ export interface AgentRow {
   tools: AgentSpec["tools"];
   approval_policy: AgentSpec["approvalPolicy"];
   max_steps: number;
+  queue: string;
   created_at: Date;
 }
 
@@ -21,8 +22,8 @@ const canonical = (v: unknown): string =>
       : val,
   );
 
-const fingerprint = (s: Pick<AgentSpec, "model" | "systemPrompt" | "tools" | "approvalPolicy" | "maxSteps">) =>
-  canonical([s.model, s.systemPrompt, s.tools, s.approvalPolicy, s.maxSteps]);
+const fingerprint = (s: Pick<AgentSpec, "model" | "systemPrompt" | "tools" | "approvalPolicy" | "maxSteps" | "queue">) =>
+  canonical([s.model, s.systemPrompt, s.tools, s.approvalPolicy, s.maxSteps, s.queue ?? "default"]);
 
 /**
  * Create or update an agent. Agent rows are immutable: a changed definition
@@ -44,13 +45,14 @@ export async function upsertAgent(
         tools: latest.tools,
         approvalPolicy: latest.approval_policy,
         maxSteps: latest.max_steps,
+        queue: latest.queue,
       }) === fingerprint(spec)
     ) {
       return { agent: latest, created: false };
     }
     const { rows } = await pool.query<AgentRow>(
-      `INSERT INTO agents (project_id, name, version, model, system_prompt, tools, approval_policy, max_steps)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8)
+      `INSERT INTO agents (project_id, name, version, model, system_prompt, tools, approval_policy, max_steps, queue)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9)
        ON CONFLICT (project_id, name, version) DO NOTHING
        RETURNING *`,
       [
@@ -62,6 +64,7 @@ export async function upsertAgent(
         JSON.stringify(spec.tools),
         JSON.stringify(spec.approvalPolicy),
         spec.maxSteps,
+        spec.queue ?? "default",
       ],
     );
     if (rows[0]) return { agent: rows[0], created: true };

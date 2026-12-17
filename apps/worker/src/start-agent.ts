@@ -17,10 +17,11 @@ const run = await store.createRun({
   workflow: "agent",
   agentId: agent.id,
   agentVersion: agent.version,
+  queue: agent.queue,
   input: { prompt },
 });
 const bell = new BullDoorbell();
-await bell.ring(run.id).catch(() => {});
+await bell.ring(run.id, 0, run.queue).catch(() => {});
 await bell.close();
 console.log(run.id);
 await pool.end();

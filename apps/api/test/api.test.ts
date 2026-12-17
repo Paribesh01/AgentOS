@@ -53,6 +53,18 @@ describe("agents", () => {
     await http.post("/agents").set(auth).send({ name: "bad name!" }).expect(400);
   });
 
+  it("puts runs on the agent's queue", async () => {
+    const { body: agent } = await http.post("/agents").set(auth).send({ name: "queued-agent", queue: "support" }).expect(201);
+    expect(agent.queue).toBe("support");
+    const { body: run } = await http.post(`/agents/${agent.id}/runs`).set(auth).send({ prompt: "hi" }).expect(201);
+    expect(run.queue).toBe("support");
+    const { body: wf } = await http.post("/runs").set(auth).send({ workflow: "jobs", queue: "billing" }).expect(201);
+    expect(wf.queue).toBe("billing");
+    const { body: dflt } = await http.post("/runs").set(auth).send({ workflow: "jobs" }).expect(201);
+    expect(dflt.queue).toBe("default");
+    await http.post("/agents").set(auth).send({ name: "bad-queue", queue: "no spaces" }).expect(400);
+  });
+
   it("starts runs on the latest version and honours Idempotency-Key", async () => {
     const { body: v1 } = await http.post("/agents").set(auth).send({ name: "idem-agent" }).expect(201);
     await http.post("/agents").set(auth).send({ name: "idem-agent", systemPrompt: "v2" }).expect(201);

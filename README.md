@@ -150,6 +150,51 @@ for await (const ev of client.runs.stream(run.id)) console.log(ev.type);
 
 Images: `ghcr.io/paribesh01/agentos-{api,worker,web,migrate}`, tagged by version and `latest`.
 
+### Your own tools: run your own worker
+
+The stock workers can use the built-in tools and MCP servers. A tool you write with `defineTool()` is
+code, and code can't be sent over HTTP, so it runs in a worker you start in your own project with
+[`@paribeshn/agentos-worker`](packages/worker/README.md). Queues route each run to a worker that has
+its code:
+
+```bash
+# publish Postgres and Redis on localhost so your worker can reach them
+docker compose -f docker-compose.yml -f docker-compose.expose.yml up -d
+npm install @paribeshn/agentos-worker @paribeshn/agentos
+```
+
+```ts
+import { startWorker } from "@paribeshn/agentos-worker";
+import { defineAgent, defineTool, z } from "@paribeshn/agentos";
+
+const createTicket = defineTool({
+  name: "create_ticket",
+  description: "Create a helpdesk ticket",
+  input: z.object({ title: z.string() }),
+  run: async ({ title }, ctx) => helpdesk.create({ title, idempotencyKey: ctx.idempotencyKey }),
+});
+
+const supportBot = defineAgent({
+  name: "support-bot",
+  queue: "support", // stock workers listen to "default" and never claim these runs
+  model: "claude-sonnet-5-5",
+  tools: [createTicket],
+  approval: { require: ["create_ticket"] },
+});
+
+await startWorker({
+  databaseUrl: "postgresql://agentos:<POSTGRES_PASSWORD>@localhost:5544/agentos",
+  redisUrl: "redis://localhost:6380",
+  queues: ["support"],
+  agents: [supportBot],
+  tools: [createTicket],
+});
+```
+
+Start runs with the SDK as usual; they appear in the same dashboard. Your worker can also run
+plain durable workflows (`defineWorkflow`, started with `client.runs.startWorkflow`). A full example
+is in [examples/support-bot](examples/support-bot).
+
 ## Develop locally
 
 Requirements: Node 20+, pnpm 10, Docker.
@@ -211,6 +256,9 @@ export const researchAgent = defineAgent({
 Agents are versioned: every changed definition is a new row, and in-flight runs keep replaying
 against the version they started with. The default model is `claude-opus-5-5`.
 
+Custom tools like `lookup_order` need a worker that has their code: the worker in this repo, or your
+own with `startWorker` (see above). Give such agents their own `queue`.
+
 **Other model providers.** Set `provider` and use that provider's model id. Each provider is enabled
 on the workers by its API key, and several can be active at once:
 
@@ -238,7 +286,7 @@ All routes are scoped to a project and need `Authorization: Bearer <api key>`.
 | POST | `/agents` | Create or update an agent (new version when it changes) |
 | GET | `/agents`, `/agents/:id` | Latest agents; one agent with its versions |
 | POST | `/agents/:id/runs` | Start a run. `Idempotency-Key` makes a double-click start one run |
-| POST | `/runs` | Start a code-defined workflow run |
+| POST | `/runs` | Start a code-defined workflow run: `{workflow, input?, queue?}` |
 | GET | `/runs?status=&agent=&cursor=` | List runs, cursor-paginated |
 | GET | `/runs/:id` | Run with steps, LLM calls, approvals and totals |
 | GET | `/runs/:id/events` | SSE: history, then live; resumable with `Last-Event-ID` |
@@ -265,6 +313,9 @@ All routes are scoped to a project and need `Authorization: Bearer <api key>`.
   (attempt counts in the timeline), not impossible.
 - **Live updates are best-effort.** Notifications are batched after commit. A crash can drop one, and
   the SSE stream re-reads every 5 s. Data is never lost; only display latency is.
+- **A custom worker needs the database.** Your own worker connects to Postgres (and Redis)
+  directly, like Temporal workers connect to their server. Fine for self-hosting; a worker on
+  another network needs a tunnel or private network.
 - **Long tool calls** (30 min+) should complete asynchronously (call back and let the run sleep)
   rather than hold a lease. Not built yet.
 
@@ -272,11 +323,12 @@ All routes are scoped to a project and need `Authorization: Bearer <api key>`.
 
 ```
 apps/api       NestJS API: REST, SSE, approvals, MCP registry, metrics
-apps/worker    worker process: engine + agent workflow + example agents and workflows
+apps/worker    the stock worker: startWorker() with this repo's example agents and workflows
 apps/web       Next.js dashboard: runs, timeline, approvals, agents, MCP servers
 packages/engine   durable execution: steps, replay, leases, fencing, retries, approvals, sleep
 packages/runtime  agent loop, LLM providers (Claude, OpenAI, Groq, Gemini, any OpenAI-compatible), built-in tools, MCP client
 packages/sdk      @paribeshn/agentos: defineAgent, defineTool, mcp(), API client
+packages/worker   @paribeshn/agentos-worker: startWorker() to run agents and tools in your own process
 packages/db       Prisma schema and migrations, pg pool
 loadtest/         k6 + chaos script + Postgres report
 ```

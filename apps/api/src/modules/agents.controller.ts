@@ -25,6 +25,7 @@ export const agentSpecSchema = z.object({
     })
     .default({}),
   maxSteps: z.number().int().min(1).max(200).default(20),
+  queue: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).default("default"),
 });
 
 const startRunSchema = z.object({ prompt: z.string().min(1) }).passthrough();
@@ -74,8 +75,8 @@ export class AgentsController {
   ) {
     const input = parse(startRunSchema, body);
     const pinned = await this.find(req, id);
-    const { rows } = await this.d.pool.query<{ id: string; version: number }>(
-      `SELECT id, version FROM agents WHERE project_id = $1 AND name = $2 ORDER BY version DESC LIMIT 1`,
+    const { rows } = await this.d.pool.query<{ id: string; version: number; queue: string }>(
+      `SELECT id, version, queue FROM agents WHERE project_id = $1 AND name = $2 ORDER BY version DESC LIMIT 1`,
       [req.projectId, pinned.name],
     );
     const latest = rows[0]!;
@@ -84,10 +85,11 @@ export class AgentsController {
       workflow: "agent",
       agentId: latest.id,
       agentVersion: latest.version,
+      queue: latest.queue,
       input,
       idempotencyKey: idemKey ? `${req.projectId}:${idemKey}` : null,
     });
-    await this.d.doorbell.ring(run.id).catch(() => {});
+    await this.d.doorbell.ring(run.id, 0, run.queue).catch(() => {});
     return run;
   }
 

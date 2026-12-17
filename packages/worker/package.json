@@ -1,0 +1,63 @@
+{
+  "name": "@paribeshn/agentos-worker",
+  "version": "0.3.0",
+  "description": "Run AgentOS agents, tools and durable workflows in your own process: startWorker({ agents, tools, queues }).",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "keywords": [
+    "ai",
+    "agents",
+    "durable-execution",
+    "worker",
+    "mcp",
+    "claude"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Paribesh01/AgentOS.git",
+    "directory": "packages/worker"
+  },
+  "homepage": "https://github.com/Paribesh01/AgentOS#readme",
+  "bugs": {
+    "url": "https://github.com/Paribesh01/AgentOS/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "pnpm build"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@opentelemetry/api": "^1.10.0",
+    "@types/pg": "^8.11.0",
+    "bullmq": "^5.81.6",
+    "@paribeshn/agentos": "workspace:^",
+    "pg": "^8.13.0"
+  },
+  "devDependencies": {
+    "@agentos/db": "workspace:*",
+    "@agentos/engine": "workspace:*",
+    "@agentos/runtime": "workspace:*",
+    "@testcontainers/postgresql": "^11.14.0",
+    "tsup": "^9.0.0"
+  }
+}

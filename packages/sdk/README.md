@@ -65,9 +65,25 @@ defineAgent({ name: "fast-researcher", provider: "groq", model: "<a Groq model i
 - **MCP servers**: register one in the dashboard or with `POST /mcp-servers`, then use `mcp("github")` or
   `mcp("github", { tools: ["create_issue"] })`. Approval policies use `"github.create_issue"` or
   `"github.*"`.
-- **Your own tools** with `defineTool()`: the tool's code runs on an AgentOS worker, so the worker must
-  register it. Agents created through the API from another process can reference built-in and MCP
-  tools only, for now.
+- **Your own tools** with `defineTool()`: a tool's code can't travel over HTTP, so it runs in a worker
+  you start yourself with [`@paribeshn/agentos-worker`](https://www.npmjs.com/package/@paribeshn/agentos-worker).
+  Put the agent on its own queue so only that worker runs it:
+
+```ts
+// worker.ts (your project): npm install @paribeshn/agentos-worker
+import { startWorker } from "@paribeshn/agentos-worker";
+import { defineAgent, defineTool, z } from "@paribeshn/agentos";
+
+const createTicket = defineTool({
+  name: "create_ticket",
+  description: "Create a helpdesk ticket",
+  input: z.object({ title: z.string() }),
+  run: async ({ title }, ctx) => helpdesk.create({ title, idempotencyKey: ctx.idempotencyKey }),
+});
+export const supportBot = defineAgent({ name: "support-bot", queue: "support", model: "claude-sonnet-5-5", tools: [createTicket] });
+
+await startWorker({ queues: ["support"], agents: [supportBot], tools: [createTicket] });
+```
 
 ## Approvals
 
@@ -81,7 +97,8 @@ await client.approvals.decide(approvalId, { decision: "reject", reason: "Wrong r
 ## Other calls
 
 `client.runs.list({ status, agent, cursor })`, `client.runs.cancel(id)`, `client.runs.retry(id)`,
-`client.agents.get(id)`.
+`client.agents.get(id)`, and `client.runs.startWorkflow(name, input, { queue })` for code workflows
+(`defineWorkflow`) running on your own worker.
 
 ## License
 

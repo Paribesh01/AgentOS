@@ -258,12 +258,28 @@ entirely (`DISABLE_REDIS=1`) and everything still works, just with more latency.
 
 Code: `packages/engine/src/doorbell.ts`.
 
-### 6.6 Durable sleep
+### 6.6 Queues: sending each run to a worker that has its code
+
+Every agent and run has a **queue** (a name, default `"default"`). A worker claims only runs on the
+queues it listens to: the claim query adds `AND queue = ANY($queues)`. Why: a tool written with
+`defineTool()` is code, and only the worker process that has that code can run it. If every worker
+claimed every run, a stock worker could grab a support-bot run and fail with "tool is not registered".
+
+- Stock workers (the Docker image) listen to `default` (`AGENTOS_QUEUES` changes that).
+- A user's own worker (`startWorker({ queues: ["support"], agents, tools })`) listens to its queues.
+- An agent's queue is copied onto each run when it starts, so the run goes to the right workers.
+
+The doorbell is split the same way: one BullMQ queue per run queue (`agentos-wake` for default,
+`agentos-wake-<queue>` for others). A BullMQ job goes to exactly one listener, so a shared doorbell
+could hand a "support" wake-up to a worker that can't claim it, and the right worker would only find
+the run on its next poll.
+
+### 6.7 Durable sleep
 
 A workflow can sleep (set `status = sleeping` and a `next_wake_at`). Like approvals, no process is held
 while it sleeps; the claim query picks it up once the wake time passes.
 
-### 6.7 Batched notifications
+### 6.8 Batched notifications
 
 Live updates use Postgres `NOTIFY`. Originally every step transaction called `pg_notify`, and the load
 test showed that serialized every commit (see [section 13](#13-testing-and-the-load-test)). Now the
@@ -280,8 +296,8 @@ Defined in `packages/db/prisma/schema.prisma`. Nine tables:
 | Table | Holds | Why it matters |
 | --- | --- | --- |
 | `Project` | A tenant and its API key | Every API route is scoped to a project |
-| `Agent` | Agent definitions: model, prompt, tools, approval policy, **version** | Runs pin to a version |
-| `Run` | One execution: status, input, output, **lease owner/expiry**, next wake time | The unit of work workers claim |
+| `Agent` | Agent definitions: model, prompt, tools, approval policy, **version**, queue | Runs pin to a version |
+| `Run` | One execution: status, input, output, **queue**, **lease owner/expiry**, next wake time | The unit of work workers claim |
 | `Step` | Each step: seq, name, status, output, attempts, timing | **This is what replay reads** |
 | `RunEvent` | Ordered event log per run (`seq`) | Feeds the live timeline and SSE |
 | `Approval` | Pending/approved/rejected/expired requests with tool args | Human-in-the-loop |
@@ -306,9 +322,9 @@ agentos/
 │   │       ├── auth.guard.ts         checks "Authorization: Bearer <api key>"
 │   │       ├── events-hub.ts         LISTEN/NOTIFY → SSE fan-out
 │   │       └── modules/              runs, agents, approvals, mcp, metrics controllers
-│   ├── worker/           the worker process
+│   ├── worker/           the stock worker process (the Docker image)
 │   │   └── src/
-│   │       ├── main.ts               wires engine + workflows, syncs agents, starts the loop
+│   │       ├── main.ts               startWorker() with this repo's agents, tools and workflows
 │   │       ├── agents/research.ts    example agent (research-assistant) + code tools
 │   │       ├── workflows/            toy, approval-demo, bench (no LLM needed)
 │   │       ├── start-run.ts / start-agent.ts   CLI helpers to start runs
@@ -335,7 +351,11 @@ agentos/
 │   │       └── secrets.ts          encryption for stored credentials
 │   ├── sdk/              public npm package @paribeshn/agentos
 │   │   └── src/          defineAgent, defineTool, builtin(), mcp(), AgentOS API client
-│   └── db/               Prisma schema, migrations, Postgres pool
+│   ├── worker/           public npm package @paribeshn/agentos-worker
+│   │   └── src/index.ts  startWorker(): engine + runtime as a library (bundled with tsup)
+│   └── db/               Prisma schema, migrations; src/pool.ts is the Prisma-free pg pool
+├── examples/
+│   └── support-bot/      a user's project: own tools + own worker + SDK (installs from npm)
 ├── loadtest/             k6 script, chaos.sh (kills workers), report.ts
 ├── Dockerfile            builds migrate / api / worker / web images
 ├── docker-compose.yml    Postgres, Redis, Jaeger, and the "app" profile
@@ -343,8 +363,9 @@ agentos/
 ```
 
 **How the layers stack:** `engine` knows nothing about AI; it runs any durable workflow.
-`runtime` builds the AI agent loop on top of `engine`. `apps/worker` plugs them together. `sdk` is
-what users write agents with. `api` and `web` read and control everything through Postgres.
+`runtime` builds the AI agent loop on top of `engine`. `packages/worker` plugs them together as
+`startWorker()`, which both `apps/worker` and users' own projects call. `sdk` is what users write
+agents with and call the API with. `api` and `web` read and control everything through Postgres.
 
 ---
 
@@ -375,11 +396,38 @@ export const researchAgent = defineAgent({
 - **provider:** `"anthropic"` (default), `"openai"`, `"groq"`, `"gemini"`, or `"openai-compatible"` for any
   other chat-completions endpoint. The workers need that provider's key (see section 15), and `model`
   must be that provider's model id. Several providers can be active at once.
-- **tools:** built-ins, your own `defineTool` tools, or tools from a registered MCP server.
+- **tools:** built-ins, your own `defineTool` tools, or tools from a registered MCP server. Your own
+  tools run in a worker that has their code (see "Your own tools" below).
+- **queue:** which workers run it (default `"default"`, the stock workers). Agents with your own tools
+  get their own queue.
 - **approval.require:** tool names that must be approved by a person before running.
 - **maxSteps:** a safety cap on the loop.
 
 Agents can also be created **without code** through `POST /agents` (prompt + built-in tools + MCP).
+
+### Your own tools: `@paribeshn/agentos-worker`
+
+The SDK can send an agent's *definition* to the API, but not a tool's `run` function: code can't travel
+over HTTP. So custom tools run in a worker the user starts in their own project:
+
+```ts
+import { startWorker } from "@paribeshn/agentos-worker";
+
+await startWorker({
+  databaseUrl: process.env.DATABASE_URL, // the AgentOS Postgres
+  queues: ["support"],
+  agents: [supportBot],   // synced to the agents table on start
+  tools: [createTicket],  // the code
+  workflows: [onboarding] // optional plain durable workflows (defineWorkflow)
+});
+```
+
+It is the same engine and agent loop as the stock worker (`apps/worker/src/main.ts` calls the same
+function). At start it checks that every code tool an agent uses was passed in, that no tool shadows a
+built-in, and that the database has the AgentOS schema; it warns when an agent with custom tools sits
+on the `default` queue. The worker connects to Postgres and Redis directly, so with the published
+compose file you add `docker-compose.expose.yml` to publish them on localhost. Full example:
+`examples/support-bot`.
 
 ### Built-in tools
 
@@ -552,7 +600,7 @@ Don't run both options at once: they use the same ports.
 | --- | --- |
 | `DATABASE_URL` | Postgres connection (`postgresql://agentos:agentos@localhost:5544/agentos` locally) |
 | `REDIS_URL` | Redis connection (`redis://localhost:6380` locally) |
-| `ANTHROPIC_API_KEY` | Claude. **Without it, agent runs fail immediately with a missing-credentials error.** |
+| `ANTHROPIC_API_KEY` | Claude. Without it, Claude agent runs fail at once with "provider is not configured: set ANTHROPIC_API_KEY". |
 | `OPENAI_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY` | Enable the `openai`, `groq`, `gemini` providers (optional `OPENAI_BASE_URL`, `GROQ_BASE_URL`, `GEMINI_BASE_URL` override the endpoint) |
 | `OPENAI_COMPAT_BASE_URL`, `OPENAI_COMPAT_API_KEY` | Any other OpenAI-compatible endpoint (Ollama, vLLM, Together, ...) |
 | `AGENTOS_MODEL_PRICES` | Prices for non-Claude models, JSON of USD per 1M tokens: `{"model-id":{"input":0.5,"output":1.5}}` |
@@ -569,6 +617,8 @@ Don't run both options at once: they use the same ports.
 | `DISABLE_REDIS=1` | Run without Redis (polling only) |
 | `AGENTOS_NOTIFY_MODE=inline` | Old per-transaction NOTIFY behaviour (for comparison) |
 | `AGENTOS_SEED_AGENTS=0` | Don't sync the example agents on worker start |
+| `AGENTOS_QUEUES` | Queues the stock worker claims from, comma-separated (default `default`) |
+| `POSTGRES_PORT`, `REDIS_PORT`, `EXPOSE_BIND` | With `deploy/docker-compose.expose.yml`: where Postgres and Redis are published for your own workers (5544, 6380, 127.0.0.1) |
 
 ---
 
@@ -611,14 +661,15 @@ Watch each LLM call and search in the timeline, with tokens and cost.
 Today AgentOS is **self-hosted software**, not a platform you run for others. Someone who wants
 crash-safe agents runs the whole stack on their own machines, with their own data and model keys.
 
-- **Works today:** agents created through `POST /agents` using a prompt, built-in tools and MCP
-  servers. No code changes needed.
-- **Not yet:** custom TypeScript tools/agents need code inside `apps/worker`, so a user would have to
-  fork and rebuild. The fix is to make the worker a library
-  (`startWorker({ agents, tools })`) so users build their own small worker image, the way Temporal
-  works.
-- **Not yet:** images aren't published to a registry (GHCR/Docker Hub), and multi-tenancy is partial
-  (projects and API keys exist, but the worker uses one default project).
+- **The platform:** the Docker images from GHCR (`deploy/docker-compose.yml`): API, dashboard,
+  stock workers, Postgres, Redis.
+- **Agents with built-in and MCP tools:** created from any app with the SDK (`@paribeshn/agentos`) or
+  `POST /agents`. The stock workers run them. No code inside AgentOS.
+- **Agents with their own tools, and plain durable workflows:** the user runs their own worker with
+  `@paribeshn/agentos-worker` (`startWorker({ queues, agents, tools })`), the way Temporal workers
+  work. Queues keep those runs away from the stock workers.
+- **Not yet:** multi-tenancy is partial (projects and API keys exist, but one install uses one
+  default project).
 
 A hosted platform (like Temporal Cloud) would additionally need full tenant isolation, login, secret
 management, billing, and a safe way to run customers' code.
@@ -637,6 +688,8 @@ management, billing, and a safe way to run customers' code.
   (attempt counts), not impossible.
 - **Live updates are best-effort.** A crash can drop a notification; the 5-second re-read covers it.
   Data is never lost, only display latency.
+- **Your own worker needs the database.** It connects to Postgres and Redis directly. Fine when
+  self-hosting; a worker on another network needs a private network or tunnel.
 - **Very long tool calls** (30 min+) should complete asynchronously (call back and let the run sleep)
   rather than hold a lease. Not built yet.
 
@@ -647,13 +700,13 @@ management, billing, and a safe way to run customers' code.
 **Done (v1):** durable steps and replay, leases and fencing, retries, idempotency and `ctx.once`,
 durable sleep, cancel and retry, versioned agents, built-in tools, MCP, approvals, tracing (DB +
 OpenTelemetry + Prometheus), the dashboard, the chaos test and load test, Docker images and the compose
-`app` profile, README.
+`app` profile, README. Published: Docker images on GHCR, the SDK on npm (`@paribeshn/agentos`), named
+providers (OpenAI, Groq, Gemini). v0.3: queues and the worker library (`@paribeshn/agentos-worker`) with
+the `examples/support-bot` project.
 
 **Next / not done:**
 
 - AuthKit login for the dashboard (only an optional password gate today)
-- Worker as a library, and publishing images to a registry
-- Publishing the SDK to npm as `@paribeshn/agentos`
 - AWS deployment
 - Live LLM runs tested with a real `ANTHROPIC_API_KEY`
 - Slack approval buttons, scheduled runs, multi-agent (child runs), async long-running tools

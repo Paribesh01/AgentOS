@@ -47,7 +47,7 @@ export class ApprovalsController {
       by: req.actor,
     });
     if (!result?.ok) throw new ConflictException(`approval is already ${result?.status}`);
-    await this.d.doorbell.ring(result.runId).catch(() => {});
+    await this.d.doorbell.ring(result.runId, 0, result.queue).catch(() => {});
     return result;
   }
 }

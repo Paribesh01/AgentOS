@@ -35,6 +35,8 @@ model Agent {
   tools          Json     @default("[]")
   approvalPolicy Json     @default("{}") @map("approval_policy")
   maxSteps       Int      @default(20) @map("max_steps")
+  /// Worker queue that runs this agent. Workers only claim runs on queues they listen to.
+  queue          String   @default("default")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   project        Project  @relation(fields: [projectId], references: [id])
 
@@ -61,6 +63,8 @@ model Run {
   agentVersion    Int?       @map("agent_version")
   /// Name of the code workflow (for non-agent workflows) or "agent".
   workflow        String
+  /// Copied from the agent (or given for workflow runs); see Agent.queue.
+  queue           String     @default("default")
   status          RunStatus  @default(queued)
   input           Json       @default("{}")
   output          Json?
@@ -79,6 +83,7 @@ model Run {
   approvals       Approval[]
 
   @@index([status, nextWakeAt])
+  @@index([queue, status, nextWakeAt])
   @@index([projectId, createdAt])
   @@map("runs")
 }

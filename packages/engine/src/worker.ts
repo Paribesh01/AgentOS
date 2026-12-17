@@ -5,7 +5,7 @@ import { CancelledError, LeaseLostError, SuspendSignal, serializeError } from ".
 import type { Store } from "./store.js";
 import { noopDoorbell, type Doorbell } from "./doorbell.js";
 import { inSpan } from "./tracing.js";
-import { consoleLogger, type Logger, type RunRow, type Workflow } from "./types.js";
+import { DEFAULT_QUEUE, assertQueueName, consoleLogger, type Logger, type RunRow, type Workflow } from "./types.js";
 
 export interface WorkerOptions {
   /** Called when a run fails for good (e.g. report to Sentry). */
@@ -24,6 +24,8 @@ export interface WorkerOptions {
   logger?: Logger;
   /** Used to schedule wake-ups for sleeping runs. The poll loop is the fallback. */
   doorbell?: Doorbell;
+  /** Only claim runs on these queues. Default ["default"]. */
+  queues?: string[];
 }
 
 export class Worker {
@@ -37,6 +39,7 @@ export class Worker {
   private readonly log: Logger;
   private readonly doorbell: Doorbell;
   private readonly onRunFailed?: (run: RunRow, err: unknown) => void;
+  readonly queues: string[];
 
   private running = false;
   private readonly active = new Map<string, Promise<void>>();
@@ -54,6 +57,7 @@ export class Worker {
     this.log = opts.logger ?? consoleLogger;
     this.doorbell = opts.doorbell ?? noopDoorbell;
     this.onRunFailed = opts.onRunFailed;
+    this.queues = [...new Set(opts.queues?.length ? opts.queues : [DEFAULT_QUEUE])].map(assertQueueName);
   }
 
   register(wf: Workflow): void {
@@ -63,7 +67,7 @@ export class Worker {
   start(): void {
     if (this.running) return;
     this.running = true;
-    this.log.info({ workerId: this.id }, "worker started");
+    this.log.info({ workerId: this.id, queues: this.queues }, "worker started");
     this.loopPromise = this.loop();
   }
 
@@ -91,7 +95,7 @@ export class Worker {
       let claimed = false;
       if (this.active.size < this.concurrency) {
         try {
-          const run = await this.store.claimRun(this.id, this.leaseMs);
+          const run = await this.store.claimRun(this.id, this.leaseMs, undefined, this.queues);
           if (run) {
             claimed = true;
             const p = this.execute(run).finally(() => {
@@ -164,7 +168,7 @@ export class Worker {
     } catch (err) {
       if (err instanceof SuspendSignal) {
         log.info({ reason: err.reason, wakeAt: err.wakeAt }, "run suspended");
-        if (err.wakeAt) await this.doorbell.ring(run.id, err.wakeAt - Date.now()).catch(() => {});
+        if (err.wakeAt) await this.doorbell.ring(run.id, err.wakeAt - Date.now(), run.queue).catch(() => {});
       } else if (err instanceof CancelledError || (err as { cause?: unknown })?.cause instanceof CancelledError) {
         log.info({}, "run cancelled at step boundary");
         await this.store

@@ -55,6 +55,17 @@ export class AgentOS {
   readonly runs = {
     start: (agentId: string, input: { prompt: string; [k: string]: unknown }, opts: { idempotencyKey?: string } = {}) =>
       this.req<Run>("POST", `/agents/${agentId}/runs`, input, opts.idempotencyKey ? { "idempotency-key": opts.idempotencyKey } : {}),
+    /**
+     * Start a run of a code workflow (defineWorkflow) registered on a worker. `queue` must be one
+     * that worker listens to (default "default").
+     */
+    startWorkflow: (workflow: string, input: unknown = {}, opts: { queue?: string; idempotencyKey?: string } = {}) =>
+      this.req<Run>(
+        "POST",
+        "/runs",
+        { workflow, input, ...(opts.queue ? { queue: opts.queue } : {}) },
+        opts.idempotencyKey ? { "idempotency-key": opts.idempotencyKey } : {},
+      ),
     get: (id: string) => this.req<Run>("GET", `/runs/${id}`),
     list: (q: { status?: string; agent?: string; cursor?: string } = {}) =>
       this.req<{ items: Run[]; nextCursor: string | null }>("GET", `/runs?${new URLSearchParams(q as Record<string, string>)}`),

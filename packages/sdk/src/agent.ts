@@ -30,6 +30,13 @@ export interface AgentDefinition {
    * `model` must be a model id of that provider.
    */
   provider?: AgentProvider;
+  /**
+   * Worker queue that runs this agent (default "default", where the stock AgentOS
+   * workers listen). Agents that use your own `defineTool` tools need a worker that
+   * has those tools: give them their own queue and run `startWorker({ queues: [...] })`
+   * from @paribeshn/agentos-worker.
+   */
+  queue?: string;
   /** Claude effort level: low | medium | high | xhigh | max. */
   effort?: "low" | "medium" | "high" | "xhigh" | "max";
   maxTokens?: number;
@@ -37,6 +44,9 @@ export interface AgentDefinition {
 
 export function defineAgent(def: AgentDefinition): AgentDefinition {
   if (!def.name) throw new Error("agent name is required");
+  if (def.queue !== undefined && !/^[a-zA-Z0-9_-]{1,64}$/.test(def.queue)) {
+    throw new Error(`queue "${def.queue}" must match ^[a-zA-Z0-9_-]{1,64}$`);
+  }
   return { maxSteps: 20, system: "You are a helpful assistant.", ...def };
 }
 
@@ -48,6 +58,8 @@ export interface AgentSpec {
   tools: Array<{ kind: "builtin" | "code"; name: string } | { kind: "mcp"; server: string; tools?: string[] }>;
   approvalPolicy: ApprovalPolicy & { provider?: string; effort?: string; maxTokens?: number };
   maxSteps: number;
+  /** Worker queue. Omitted means "default". */
+  queue?: string;
 }
 
 export function toAgentSpec(def: AgentDefinition): AgentSpec {
@@ -70,5 +82,6 @@ export function toAgentSpec(def: AgentDefinition): AgentSpec {
       ...(def.maxTokens ? { maxTokens: def.maxTokens } : {}),
     },
     maxSteps: def.maxSteps ?? 20,
+    ...(def.queue ? { queue: def.queue } : {}),
   };
 }

@@ -13,6 +13,7 @@ interface AgentRow {
   tools: Array<{ kind: string; name?: string; server?: string; tools?: string[] }>;
   approval_policy: { require?: string[]; timeoutMs?: number; provider?: string; effort?: string };
   max_steps: number;
+  queue?: string;
   created_at: string;
 }
 
@@ -43,6 +44,7 @@ export default function AgentsPage() {
               {a.model}
               {a.approval_policy.provider && ` · ${a.approval_policy.provider}`}
               {a.approval_policy.effort && ` · effort ${a.approval_policy.effort}`} · max {a.max_steps} steps
+              {a.queue && a.queue !== "default" && ` · queue ${a.queue}`}
             </p>
             <p className="mt-3 line-clamp-3 text-sm text-muted-foreground">{a.system_prompt}</p>
             <div className="mt-4">

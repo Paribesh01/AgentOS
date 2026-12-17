@@ -214,3 +214,42 @@ describe("idempotency", () => {
     await store.requestCancel(a.id);
   });
 });
+
+describe("queues", () => {
+  it("a worker only claims runs on the queues it listens to", async () => {
+    const wf = defineWorkflow("queued-work", async (ctx) => ctx.step("only", () => ctx.run.queue));
+    const onDefault = await store.createRun({ projectId: PROJECT_ID, workflow: "queued-work" });
+    const onSupport = await store.createRun({ projectId: PROJECT_ID, workflow: "queued-work", queue: "support" });
+    expect(onDefault.queue).toBe("default");
+    expect(onSupport.queue).toBe("support");
+
+    const stock = new Worker({ store, workflows: [wf], workerId: "w-stock", leaseMs: 2000, heartbeatMs: 500, pollMs: 50, logger: quietLogger });
+    stock.start();
+    await waitFor(async () => ((await store.getRun(onDefault.id))?.status === "completed" ? true : null));
+    await new Promise((r) => setTimeout(r, 300));
+    await stock.stop();
+    expect((await store.getRun(onSupport.id))?.status).toBe("queued");
+
+    const support = new Worker({
+      store,
+      workflows: [wf],
+      queues: ["support"],
+      workerId: "w-support",
+      leaseMs: 2000,
+      heartbeatMs: 500,
+      pollMs: 50,
+      logger: quietLogger,
+    });
+    support.start();
+    const done = await waitFor(async () => {
+      const r = await store.getRun(onSupport.id);
+      return r?.status === "completed" ? r : null;
+    });
+    await support.stop();
+    expect(done.output).toBe("support");
+  });
+
+  it("rejects invalid queue names", async () => {
+    await expect(store.createRun({ projectId: PROJECT_ID, workflow: "x", queue: "bad queue!" })).rejects.toThrow(/queue name/);
+  });
+});

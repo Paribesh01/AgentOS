@@ -44,14 +44,18 @@ export const NAMED_PROVIDERS: Record<string, NamedProviderSpec> = {
 
 /**
  * Providers by name:
- * - "anthropic": always present (needs ANTHROPIC_API_KEY to actually call Claude);
+ * - "anthropic": when ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN) is set;
  * - "openai", "groq", "gemini": when their API key is set;
  * - "openai-compatible": any other chat-completions endpoint (Ollama, vLLM, Together, ...)
  *   via OPENAI_COMPAT_BASE_URL + OPENAI_COMPAT_API_KEY.
  */
 export function providersFromEnv(env: NodeJS.ProcessEnv = process.env): Map<string, LLMProvider> {
   const m = new Map<string, LLMProvider>();
-  m.set("anthropic", new AnthropicProvider());
+  // Registered only with credentials, so a missing key fails the run with
+  // "provider is not configured: set ANTHROPIC_API_KEY" instead of an SDK auth error.
+  if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) {
+    m.set("anthropic", new AnthropicProvider(env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY } : {}));
+  }
   for (const [name, spec] of Object.entries(NAMED_PROVIDERS)) {
     const apiKey = env[spec.keyEnv];
     if (!apiKey) continue;

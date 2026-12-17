@@ -1,5 +1,5 @@
 import { defineTool, z, type ToolDefinition } from "@paribeshn/agentos";
-import { createPool, type Pool } from "@agentos/db";
+import { createPool, type Pool } from "@agentos/db/pool";
 import type { Store } from "@agentos/engine";
 
 const MAX_BODY = 20_000;

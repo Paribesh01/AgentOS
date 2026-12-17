@@ -9,7 +9,7 @@ import {
   withTimeout,
   type RetryPolicy,
 } from "./retry.js";
-import type { PoolClient } from "@agentos/db";
+import type { PoolClient } from "@agentos/db/pool";
 import type { Store } from "./store.js";
 import { inSpan } from "./tracing.js";
 import type { ApprovalDecision, Logger, RunRow, StepRow } from "./types.js";

@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Pool } from "@agentos/db";
+import type { Pool } from "@agentos/db/pool";
 import type { Logger } from "@agentos/engine";
 import { decryptAuth } from "./secrets.js";
 

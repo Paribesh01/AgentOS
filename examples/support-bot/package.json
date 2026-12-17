@@ -1,0 +1,17 @@
+{
+  "name": "agentos-example-support-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "worker": "tsx --env-file=.env src/worker.ts",
+    "ask": "tsx --env-file=.env src/ask.ts"
+  },
+  "dependencies": {
+    "@paribeshn/agentos": "^0.3.0",
+    "@paribeshn/agentos-worker": "^0.3.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

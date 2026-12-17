@@ -1,6 +1,6 @@
-import type { Pool, PoolClient } from "@agentos/db";
+import type { Pool, PoolClient } from "@agentos/db/pool";
 import { CancelledError, LeaseLostError } from "./errors.js";
-import type { ApprovalRow, RunRow, StepRow } from "./types.js";
+import { DEFAULT_QUEUE, assertQueueName, type ApprovalRow, type RunRow, type StepRow } from "./types.js";
 
 type Client = PoolClient;
 
@@ -65,8 +65,10 @@ export class Store {
   /**
    * Claim one runnable run with a lease. FOR UPDATE SKIP LOCKED lets many
    * workers poll concurrently without blocking on each other's rows.
+   * With `queues`, only runs on those queues are claimed (a worker only takes
+   * runs whose agents and tools it has); without it, any queue.
    */
-  async claimRun(workerId: string, leaseMs: number, runId?: string): Promise<RunRow | null> {
+  async claimRun(workerId: string, leaseMs: number, runId?: string, queues?: string[]): Promise<RunRow | null> {
     const { rows } = await this.pool.query<RunRow>(
       `UPDATE runs
           SET lease_owner = $1,
@@ -77,6 +79,7 @@ export class Store {
         WHERE id = (
           SELECT id FROM runs
            WHERE ($3::uuid IS NULL OR id = $3::uuid)
+             AND ($4::text[] IS NULL OR queue = ANY($4::text[]))
              AND (
                    (status IN ('queued', 'sleeping') AND (next_wake_at IS NULL OR next_wake_at <= now()))
                 OR (status = 'waiting_approval' AND next_wake_at <= now())
@@ -87,7 +90,7 @@ export class Store {
            LIMIT 1
         )
         RETURNING *`,
-      [workerId, leaseMs, runId ?? null],
+      [workerId, leaseMs, runId ?? null, queues ?? null],
     );
     return rows[0] ?? null;
   }
@@ -317,7 +320,7 @@ export class Store {
   async decideApproval(
     approvalId: string,
     d: { decision: "approve" | "reject"; args?: unknown; reason?: string; by: string },
-  ): Promise<{ ok: boolean; runId: string; status: string } | null> {
+  ): Promise<{ ok: boolean; runId: string; status: string; queue: string } | null> {
     const { rows } = await this.pool.query<{ run_id: string }>(`SELECT run_id FROM approvals WHERE id = $1`, [approvalId]);
     if (!rows[0]) return null;
     const runId = rows[0].run_id;
@@ -331,7 +334,7 @@ export class Store {
       );
       if (upd.rowCount === 0) {
         const cur = await c.query<{ status: string }>(`SELECT status FROM approvals WHERE id = $1`, [approvalId]);
-        return { ok: false, runId, status: cur.rows[0]!.status };
+        return { ok: false, runId, status: cur.rows[0]!.status, queue: run.queue };
       }
       if (run.status === "waiting_approval") {
         await c.query(`UPDATE runs SET status = 'queued', next_wake_at = NULL, updated_at = now() WHERE id = $1`, [runId]);
@@ -342,8 +345,8 @@ export class Store {
         reason: d.reason ?? null,
         editedArgs: d.args ?? null,
       });
-      return { ok: true, runId, status };
-    }) as Promise<{ ok: boolean; runId: string; status: string }>;
+      return { ok: true, runId, status, queue: run.queue };
+    }) as Promise<{ ok: boolean; runId: string; status: string; queue: string }>;
   }
 
   async finishRun(
@@ -371,16 +374,19 @@ export class Store {
     agentId?: string | null;
     agentVersion?: number | null;
     idempotencyKey?: string | null;
+    /** Worker queue; agent runs should pass the agent's queue. Default "default". */
+    queue?: string;
   }): Promise<RunRow> {
+    const queue = assertQueueName(r.queue ?? DEFAULT_QUEUE);
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
       const { rows } = await client.query<RunRow>(
-        `INSERT INTO runs (project_id, workflow, input, agent_id, agent_version, idempotency_key)
-         VALUES ($1, $2, $3::jsonb, $4, $5, $6)
+        `INSERT INTO runs (project_id, workflow, input, agent_id, agent_version, idempotency_key, queue)
+         VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7)
          ON CONFLICT (idempotency_key) DO NOTHING
          RETURNING *`,
-        [r.projectId, r.workflow, j(r.input ?? {}), r.agentId ?? null, r.agentVersion ?? null, r.idempotencyKey ?? null],
+        [r.projectId, r.workflow, j(r.input ?? {}), r.agentId ?? null, r.agentVersion ?? null, r.idempotencyKey ?? null, queue],
       );
       let run = rows[0];
       if (!run) {
@@ -391,7 +397,7 @@ export class Store {
         ]);
         return existing.rows[0]!;
       }
-      await this.appendEvent(client, run.id, "run_created", { workflow: r.workflow });
+      await this.appendEvent(client, run.id, "run_created", { workflow: r.workflow, queue });
       await client.query("COMMIT");
       return run;
     } catch (err) {
@@ -485,9 +491,9 @@ export class Store {
    * Retry a failed run from its failed step. Completed steps stay and will replay
    * from history; the failed step gets a fresh attempt budget.
    */
-  async retryRun(runId: string, by = "api"): Promise<{ status: string } | null> {
+  async retryRun(runId: string, by = "api"): Promise<{ status: string; queue: string } | null> {
     return this.locked(runId, async (c, run) => {
-      if (run.status !== "failed") return { status: run.status };
+      if (run.status !== "failed") return { status: run.status, queue: run.queue };
       const { rows } = await c.query<{ seq: number }>(
         `UPDATE steps SET status = 'running', attempt = 0, error = NULL, finished_at = NULL
           WHERE run_id = $1 AND status = 'failed' RETURNING seq`,
@@ -499,7 +505,7 @@ export class Store {
         [runId],
       );
       await this.appendEvent(c, runId, "run_retried", { by, fromSeq: rows.map((r) => r.seq) });
-      return { status: "queued" };
+      return { status: "queued", queue: run.queue };
     });
   }
 

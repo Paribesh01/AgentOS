@@ -1,4 +1,4 @@
-import type { Pool } from "@agentos/db";
+import type { Pool } from "@agentos/db/pool";
 import { FatalError, StepFailedError, annotate, defineWorkflow, type StepContext, type Workflow } from "@agentos/engine";
 import type { ToolDefinition } from "@paribeshn/agentos";
 import { getAgent, type AgentRow } from "./agents.js";

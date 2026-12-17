@@ -1,4 +1,4 @@
-import { defineWorkflow } from "@agentos/engine";
+import { defineWorkflow } from "@paribeshn/agentos-worker";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

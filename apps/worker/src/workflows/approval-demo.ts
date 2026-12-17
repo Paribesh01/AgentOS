@@ -1,4 +1,4 @@
-import { defineWorkflow } from "@agentos/engine";
+import { defineWorkflow } from "@paribeshn/agentos-worker";
 
 /**
  * Week 4 demo without an LLM: prepare an email, wait for a human (no worker is

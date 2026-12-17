@@ -6,6 +6,9 @@
 #
 # Then, from your app:  npm install @paribeshn/agentos
 #   new AgentOS({ baseUrl: "http://localhost:4000", apiKey: process.env.AGENTOS_API_KEY })
+#
+# Running your own worker (custom tools)? Also publish Postgres and Redis:
+#   docker compose -f docker-compose.yml -f docker-compose.expose.yml up -d
 
 x-env: &app-env
   DATABASE_URL: postgresql://agentos:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/agentos
@@ -68,7 +71,11 @@ services:
   worker:
     image: ghcr.io/paribesh01/agentos-worker:${AGENTOS_VERSION:-latest}
     restart: unless-stopped
-    environment: *app-env
+    environment:
+      <<: *app-env
+      # Queues the stock workers claim runs from. Agents with your own tools
+      # belong on other queues, run by your own worker (@paribeshn/agentos-worker).
+      AGENTOS_QUEUES: ${AGENTOS_QUEUES:-default}
     deploy: { replicas: 2 }
     depends_on:
       migrate: { condition: service_completed_successfully }

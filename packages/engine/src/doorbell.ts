@@ -1,11 +1,19 @@
 import { Queue, Worker as BullWorker, type ConnectionOptions } from "bullmq";
-import type { Logger } from "./types.js";
+import { DEFAULT_QUEUE, assertQueueName, type Logger } from "./types.js";
 
 export const DOORBELL_QUEUE = "agentos-wake";
 
-/** Something that can say "run X may be ready now (or in delayMs)". */
+/**
+ * One Redis queue per run queue: a BullMQ job goes to a single listener, so a
+ * shared queue could hand a "support" wake-up to a worker that can't run it.
+ */
+export function doorbellQueueName(queue: string = DEFAULT_QUEUE): string {
+  return queue === DEFAULT_QUEUE ? DOORBELL_QUEUE : `${DOORBELL_QUEUE}-${assertQueueName(queue)}`;
+}
+
+/** Something that can say "run X (on `queue`) may be ready now (or in delayMs)". */
 export interface Doorbell {
-  ring(runId: string, delayMs?: number): Promise<void>;
+  ring(runId: string, delayMs?: number, queue?: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -25,37 +33,50 @@ export function redisConnection(url = process.env.REDIS_URL ?? "redis://localhos
  * the worker's poll loop (the sweeper) still finds the run.
  */
 export class BullDoorbell implements Doorbell {
-  private readonly queue: Queue;
-  constructor(connection: ConnectionOptions = redisConnection()) {
-    this.queue = new Queue(DOORBELL_QUEUE, { connection });
-  }
-  async ring(runId: string, delayMs = 0): Promise<void> {
-    await this.queue.add(
+  private readonly queues = new Map<string, Queue>();
+  constructor(private readonly connection: ConnectionOptions = redisConnection()) {}
+  async ring(runId: string, delayMs = 0, queue: string = DEFAULT_QUEUE): Promise<void> {
+    const name = doorbellQueueName(queue);
+    let q = this.queues.get(name);
+    if (!q) {
+      q = new Queue(name, { connection: this.connection });
+      this.queues.set(name, q);
+    }
+    await q.add(
       "wake",
       { runId },
       { delay: Math.max(0, delayMs), removeOnComplete: 1000, removeOnFail: 1000, attempts: 1 },
     );
   }
   async close(): Promise<void> {
-    await this.queue.close();
+    await Promise.all([...this.queues.values()].map((q) => q.close()));
+    this.queues.clear();
   }
 }
 
-/** Subscribe a worker to the doorbell: each job makes it skip its idle wait and claim. */
+/** Subscribe a worker to the doorbells of its queues: each job makes it skip its idle wait and claim. */
 export function listenDoorbell(
   onRing: (runId: string) => void,
   connection: ConnectionOptions = redisConnection(),
   log?: Logger,
+  queues: string[] = [DEFAULT_QUEUE],
 ): { close(): Promise<void> } {
-  const bw = new BullWorker(
-    DOORBELL_QUEUE,
-    async (job) => {
-      onRing(job.data.runId as string);
+  const workers = [...new Set(queues)].map((queue) => {
+    const bw = new BullWorker(
+      doorbellQueueName(queue),
+      async (job) => {
+        onRing(job.data.runId as string);
+      },
+      { connection, concurrency: 50 },
+    );
+    bw.on("error", (err) => log?.warn({ err: err.message, queue }, "doorbell error (falling back to polling)"));
+    return bw;
+  });
+  return {
+    close: async () => {
+      await Promise.all(workers.map((w) => w.close()));
     },
-    { connection, concurrency: 50 },
-  );
-  bw.on("error", (err) => log?.warn({ err: err.message }, "doorbell error (falling back to polling)"));
-  return { close: () => bw.close() };
+  };
 }
 
 export const noopDoorbell: Doorbell = { ring: async () => {}, close: async () => {} };

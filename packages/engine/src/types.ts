@@ -13,12 +13,22 @@ export function defineWorkflow<I = any, O = any>(name: string, run: WorkflowFn<I
   return { name, run };
 }
 
+/** Queue used when none is given. The stock AgentOS workers listen only to it. */
+export const DEFAULT_QUEUE = "default";
+
+/** Queue names are short identifiers (they also name a Redis doorbell queue). */
+export function assertQueueName(queue: string): string {
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(queue)) throw new Error(`queue name "${queue}" must match ^[a-zA-Z0-9_-]{1,64}$`);
+  return queue;
+}
+
 export interface RunRow {
   id: string;
   project_id: string;
   agent_id: string | null;
   agent_version: number | null;
   workflow: string;
+  queue: string;
   status: string;
   input: any;
   output: any;

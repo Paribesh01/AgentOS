@@ -1,0 +1,17 @@
+# Opt-in: publish Postgres and Redis so workers you run yourself
+# (@paribeshn/agentos-worker) can reach them.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.expose.yml up -d
+#
+# Your worker then uses:
+#   DATABASE_URL=postgresql://agentos:<POSTGRES_PASSWORD>@localhost:5544/agentos
+#   REDIS_URL=redis://localhost:6380
+#
+# Ports bind to 127.0.0.1 (this machine only) by default. To reach them from
+# other machines set EXPOSE_BIND=0.0.0.0, and only on a private network or behind
+# a firewall: this Redis has no password.
+services:
+  postgres:
+    ports: ["${EXPOSE_BIND:-127.0.0.1}:${POSTGRES_PORT:-5544}:5432"]
+  redis:
+    ports: ["${EXPOSE_BIND:-127.0.0.1}:${REDIS_PORT:-6380}:6379"]

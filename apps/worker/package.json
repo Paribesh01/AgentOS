@@ -19,6 +19,7 @@
     "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
     "@opentelemetry/sdk-node": "^0.302.0",
     "@paribeshn/agentos": "workspace:*",
+    "@paribeshn/agentos-worker": "workspace:*",
     "@sentry/node": "^11.27.0",
     "pino": "^9.6.0"
   },

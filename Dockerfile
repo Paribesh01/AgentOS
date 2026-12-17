@@ -22,6 +22,7 @@ COPY packages/db/package.json packages/db/
 COPY packages/engine/package.json packages/engine/
 COPY packages/runtime/package.json packages/runtime/
 COPY packages/sdk/package.json packages/sdk/
+COPY packages/worker/package.json packages/worker/
 COPY loadtest/package.json loadtest/
 
 # ---- Build everything once ----
@@ -77,6 +78,7 @@ COPY --from=build /app/packages/db/dist packages/db/dist
 COPY --from=build /app/packages/engine/dist packages/engine/dist
 COPY --from=build /app/packages/runtime/dist packages/runtime/dist
 COPY --from=build /app/packages/sdk/dist packages/sdk/dist
+COPY --from=build /app/packages/worker/dist packages/worker/dist
 COPY --from=build /app/apps/worker/dist apps/worker/dist
 WORKDIR /app/apps/worker
 # The node user's home is writable, so stdio MCP servers started with npx can cache packages.
